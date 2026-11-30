@@ -247,7 +247,7 @@ export default function BrandingPage() {
                     maxLength={80}
                     value={appName}
                     onChange={(event) => setAppName(event.target.value)}
-                    placeholder="AI Trading Assistant"
+                    placeholder="Liven"
                   />
                 </div>
                 <button type="submit" className="btn-primary" disabled={savingName}>

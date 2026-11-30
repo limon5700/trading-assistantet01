@@ -12,7 +12,7 @@ export default function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    document.title = 'Sign in — AI Trading Admin';
+    document.title = 'Sign in — Liven Admin';
   }, []);
 
   if (status === 'authenticated') {
@@ -38,9 +38,9 @@ export default function LoginPage() {
       <div className="w-full max-w-md">
         <div className="mb-6 flex flex-col items-center text-center">
           <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-600 text-lg font-bold text-white shadow-card">
-            AI
+            L
           </span>
-          <h1 className="mt-4 text-xl font-semibold text-slate-900">AI Trading Assistant</h1>
+          <h1 className="mt-4 text-xl font-semibold text-slate-900">Liven</h1>
           <p className="mt-1 text-sm text-slate-500">
             Sign in to manage the global trading knowledge base.
           </p>

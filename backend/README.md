@@ -1,4 +1,4 @@
-# AI Trading Assistant — Backend
+# Liven — Backend
 
 Express + MySQL (or the built-in SQLite fallback) API that powers the admin
 dashboard and the Android floating overlay.

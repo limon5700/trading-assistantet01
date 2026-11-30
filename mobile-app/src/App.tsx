@@ -30,7 +30,7 @@ export default function App() {
   if (booting) {
     return (
       <div className="splash">
-        <span className="auth-logo">AI</span>
+        <img className="auth-logo auth-logo-image" src="/liven-logo.png" alt="Liven" />
         <p>Restoring your session…</p>
         <span className="spinner spinner-dark" aria-hidden="true" />
       </div>

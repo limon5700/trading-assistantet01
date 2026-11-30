@@ -160,7 +160,7 @@ export function SettingsScreen({ onBack, onOpenAccount, onOpenBinary, onOpenFore
         </div>
 
         <p className="micro-hint">
-          {config?.app_name || settings.app_name || 'AI Trading Assistant'} · v{APP_VERSION}
+          Liven · v{APP_VERSION}
         </p>
       </section>
 

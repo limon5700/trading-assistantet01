@@ -6,7 +6,7 @@ import {
   type OverlayPermissionState,
   type SignalMode,
 } from '../lib/overlay';
-import { API_BASE_URL, isConfiguredServerUrl, mediaUrl } from '../lib/settings';
+import { API_BASE_URL, isConfiguredServerUrl } from '../lib/settings';
 
 const EMPTY_PERMISSIONS: OverlayPermissionState = {
   overlay: false,
@@ -14,23 +14,12 @@ const EMPTY_PERMISSIONS: OverlayPermissionState = {
   running: false,
 };
 
-function initials(name: string): string {
-  return (
-    name
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((part) => part[0]?.toUpperCase() ?? '')
-      .join('') || 'AI'
-  );
-}
-
 interface ControlHubProps {
   onOpenSettings: () => void;
 }
 
 export function ControlHub({ onOpenSettings }: ControlHubProps) {
-  const { user, token, settings, config, voiceAlerts, tradeSettings } = useSession();
+  const { user, token, voiceAlerts, tradeSettings } = useSession();
   const native = isNativeOverlayAvailable();
   const [permissions, setPermissions] = useState<OverlayPermissionState>(EMPTY_PERMISSIONS);
   const [mode, setMode] = useState<SignalMode>('BINARY');
@@ -42,8 +31,7 @@ export function ControlHub({ onOpenSettings }: ControlHubProps) {
       : 'The floating widget and screen capture run inside the Android app. This preview shows the app UI only.',
   );
 
-  const appName = config?.app_name || settings.app_name || 'AI Trading Assistant';
-  const appIcon = mediaUrl(config?.app_icon_url || settings.app_icon_url);
+  const appName = 'Liven';
 
   const refreshPermissions = useCallback(async () => {
     if (!native) return;
@@ -226,11 +214,7 @@ export function ControlHub({ onOpenSettings }: ControlHubProps) {
   return (
     <div className="app">
       <header className="app-header">
-        {appIcon ? (
-          <img className="avatar avatar-image" src={appIcon} alt={`${appName} icon`} />
-        ) : (
-          <div className="avatar">{initials(appName)}</div>
-        )}
+        <img className="avatar avatar-image" src="/liven-logo.png" alt={`${appName} icon`} />
         <div className="header-text">
           <h1>{appName}</h1>
           <p className="plan-line">

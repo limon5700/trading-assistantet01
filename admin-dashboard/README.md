@@ -1,4 +1,4 @@
-# AI Trading Assistant — Admin Dashboard
+# Liven — Admin Dashboard
 
 React 18 + Vite + TypeScript + Tailwind light-mode panel for the global trading
 knowledge base. It talks to the backend in `../backend`.

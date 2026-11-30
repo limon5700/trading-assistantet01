@@ -1,7 +1,6 @@
 import { useState, type FormEvent, type InputHTMLAttributes } from 'react';
 import { ApiError } from '../lib/api';
 import { useSession } from '../lib/session';
-import { mediaUrl } from '../lib/settings';
 import { LegalModal } from '../components/LegalModal';
 
 type Tab = 'login' | 'signup';
@@ -16,10 +15,9 @@ const EMPTY_SIGNUP = {
 };
 
 export function AuthScreen() {
-  const { login, signup, config, settings } = useSession();
+  const { login, signup, config } = useSession();
   const [legal, setLegal] = useState<'terms' | 'about' | null>(null);
-  const appName = config?.app_name || settings.app_name || 'AI Trading Assistant';
-  const appIcon = mediaUrl(config?.app_icon_url || settings.app_icon_url);
+  const appName = 'Liven';
   const [tab, setTab] = useState<Tab>('login');
   const [loginForm, setLoginForm] = useState({ identifier: '', password: '' });
   const [signupForm, setSignupForm] = useState(EMPTY_SIGNUP);
@@ -102,11 +100,7 @@ export function AuthScreen() {
   return (
     <div className="auth-screen">
       <div className="auth-brand">
-        {appIcon ? (
-          <img className="auth-logo auth-logo-image" src={appIcon} alt={`${appName} icon`} />
-        ) : (
-          <span className="auth-logo">AI</span>
-        )}
+        <img className="auth-logo auth-logo-image" src="/liven-logo.png" alt={`${appName} icon`} />
         <h1>{appName}</h1>
         <p>Signals over any trading app, on your phone.</p>
       </div>

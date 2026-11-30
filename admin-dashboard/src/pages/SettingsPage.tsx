@@ -165,7 +165,7 @@ export default function SettingsPage() {
                 className="input"
                 value={form.app_name}
                 onChange={(event) => setForm({ ...form, app_name: event.target.value })}
-                placeholder="AI Trading Assistant"
+                placeholder="Liven"
               />
             </div>
 

@@ -11,7 +11,7 @@
         android:layout_height="100dp"
         android:background="@drawable/overlay_bubble"
         android:clickable="true"
-        android:contentDescription="Tap to hear the latest trading signal"
+        android:contentDescription="Liven trading widget"
         android:elevation="8dp"
         android:gravity="center"
         android:orientation="vertical"
@@ -26,27 +26,72 @@
             android:textSize="9sp"
             android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/bubble_signal"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:background="@drawable/signal_scan"
-            android:paddingStart="9dp"
-            android:paddingTop="2dp"
-            android:paddingEnd="9dp"
-            android:paddingBottom="2dp"
-            android:text=""
-            android:textColor="#FFFFFF"
-            android:textSize="11sp"
-            android:textStyle="bold" />
+        <!-- Idle shows the Liven logo; a live trade replaces it with the clock. -->
+        <FrameLayout
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:layout_marginTop="1dp">
+
+            <ImageView
+                android:id="@+id/bubble_logo"
+                android:layout_width="50dp"
+                android:layout_height="50dp"
+                android:layout_gravity="center"
+                android:contentDescription="Liven"
+                android:src="@drawable/liven_logo" />
+
+            <TextView
+                android:id="@+id/bubble_signal"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:background="@drawable/signal_scan"
+                android:paddingStart="9dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="9dp"
+                android:paddingBottom="2dp"
+                android:text=""
+                android:textColor="#FFFFFF"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <LinearLayout
+                android:id="@+id/bubble_timer_group"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/bubble_phase"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:maxLines="1"
+                    android:text="BUY · ENTRY"
+                    android:textColor="#FFFFFF"
+                    android:textSize="7sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/bubble_timer"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="0:07"
+                    android:textColor="#FFFFFF"
+                    android:textSize="19sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </FrameLayout>
 
         <TextView
             android:id="@+id/expand_button"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:contentDescription="Show more"
-            android:paddingTop="1dp"
+            android:layout_marginTop="1dp"
             android:text="⌃ show more"
             android:textColor="#64748B"
             android:textSize="8sp"
@@ -92,7 +137,7 @@
                 android:layout_marginStart="7dp"
                 android:layout_weight="1"
                 android:letterSpacing="0.08"
-                android:text="AI TRADING"
+                android:text="LIVEN"
                 android:textColor="#64748B"
                 android:textSize="10sp"
                 android:textStyle="bold" />

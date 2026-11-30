@@ -13,7 +13,7 @@ export const DEFAULT_CMS_PAGES = [
 Last updated: 2026
 
 ## 1. Acceptance of these terms
-By creating an account, activating a plan or using the AI Trading Assistant application, floating widget or website (together, "the Service"), you agree to these Terms & Conditions. If you do not agree, do not use the Service.
+By creating an account, activating a plan or using the Liven application, floating widget or website (together, "the Service"), you agree to these Terms & Conditions. If you do not agree, do not use the Service.
 
 ## 2. What the Service is
 The Service provides automated technical analysis of chart screenshots using artificial intelligence. Signals, confidence scores, entry suggestions, stop-loss and take-profit levels are informational analysis of chart patterns. They are **not** investment advice, a recommendation, an offer or a solicitation to buy or sell any financial instrument.
@@ -54,10 +54,10 @@ For questions about these terms, billing, activation or account closure, use the
   {
     slug: 'about',
     title: 'About Us',
-    content: `# About AI Trading Assistant
+    content: `# About Liven
 
 ## Our mission
-AI Trading Assistant was built for traders who already watch price action all day and want a disciplined second pair of eyes. Instead of another indicator overlay, we read the chart the way a discretionary trader does — structure, momentum, candlestick psychology, support and resistance — and return a single, structured decision with an honest confidence score.
+Liven was built for traders who already watch price action all day and want a disciplined second pair of eyes. Instead of another indicator overlay, we read the chart the way a discretionary trader does — structure, momentum, candlestick psychology, support and resistance — and return a single, structured decision with an honest confidence score.
 
 ## How it works
 1. You start the floating widget over any trading platform on your phone and grant screen-capture consent.
@@ -82,6 +82,6 @@ Node.js and Express on the API, Gemini Vision for chart reading, SQLite or MySQL
 For activation, billing, partnership or data requests, use the support contact link published inside the app. We answer support requests in the order they arrive and aim to respond within one business day.
 
 ## Risk statement
-AI Trading Assistant provides technical analysis, not financial advice. Trading carries a substantial risk of loss. Always trade with capital you can afford to lose and follow the laws of your jurisdiction.`,
+Liven provides technical analysis, not financial advice. Trading carries a substantial risk of loss. Always trade with capital you can afford to lose and follow the laws of your jurisdiction.`,
   },
 ];

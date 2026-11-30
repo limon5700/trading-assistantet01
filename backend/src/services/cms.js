@@ -103,7 +103,7 @@ export async function getPublicConfig() {
   ]);
 
   return {
-    app_name: settings.app_name || 'AI Trading Assistant',
+    app_name: settings.app_name || 'Liven',
     app_icon_url: absoluteMediaUrl(settings.app_icon_url),
     terms_and_conditions: terms?.content ?? '',
     terms_title: terms?.title ?? 'Terms & Conditions',

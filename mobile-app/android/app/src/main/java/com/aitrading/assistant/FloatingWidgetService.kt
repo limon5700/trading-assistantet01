@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.animation.ValueAnimator
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
@@ -31,6 +32,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.LinearInterpolator
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
@@ -193,6 +196,10 @@ class FloatingWidgetService : Service() {
     private var dragHandle: View? = null
     private var bubbleMode: TextView? = null
     private var bubbleSignal: TextView? = null
+    private var bubbleLogo: ImageView? = null
+    private var bubbleTimerGroup: LinearLayout? = null
+    private var bubblePhase: TextView? = null
+    private var bubbleTimer: TextView? = null
     private var signalBadge: TextView? = null
     private var modeBadge: TextView? = null
     private var confidenceText: TextView? = null
@@ -243,8 +250,8 @@ class FloatingWidgetService : Service() {
     private var lastDeliveredSignal = ""
     /** The last BUY/SELL card, re-shown during cooldown so a tap never returns WAIT. */
     private var lastDeliveredAnalysis: JSONObject? = null
-    /** Ticks the entry countdown over the card until the candle open. */
-    private var entryCountdown: Runnable? = null
+    /** Ticks the entry countdown, then the expiry countdown, over the widget. */
+    private var tradeCountdown: Runnable? = null
     /** When the next scan must start to land on a candle open (0 = none). */
     private var alignedScanAt = 0L
     /** When this scan's capture began, so its share of the latency is logged. */
@@ -465,6 +472,10 @@ class FloatingWidgetService : Service() {
         dragHandle = view.findViewById(R.id.drag_handle)
         bubbleMode = view.findViewById(R.id.bubble_mode)
         bubbleSignal = view.findViewById(R.id.bubble_signal)
+        bubbleLogo = view.findViewById(R.id.bubble_logo)
+        bubbleTimerGroup = view.findViewById(R.id.bubble_timer_group)
+        bubblePhase = view.findViewById(R.id.bubble_phase)
+        bubbleTimer = view.findViewById(R.id.bubble_timer)
         signalBadge = view.findViewById(R.id.signal_badge)
         modeBadge = view.findViewById(R.id.mode_badge)
         confidenceText = view.findViewById(R.id.confidence_text)
@@ -657,6 +668,7 @@ class FloatingWidgetService : Service() {
      */
     private fun clearSignalCard() {
         handler.post {
+            stopTradeCountdown()
             applySignalBadge(bubbleSignal, "")
             applySignalBadge(signalBadge, "")
             confidenceText?.text = ""
@@ -668,6 +680,7 @@ class FloatingWidgetService : Service() {
             reasonText?.text = ""
             voiceText?.text = ""
             applySignalTheme("")
+            updateBubbleIdle()
         }
     }
 
@@ -750,6 +763,7 @@ class FloatingWidgetService : Service() {
             voiceText?.text = ""
             statusText?.text = "Scanning…"
             applySignalTheme(SCAN_STATE_BUSY)
+            updateBubbleSignal()
             startScanEffect()
         }
     }
@@ -763,6 +777,7 @@ class FloatingWidgetService : Service() {
             stopScanEffect()
             applySignalTheme("")
             applySignalBadge(bubbleSignal, SCAN_STATE_FAILED)
+            updateBubbleSignal()
             applySignalBadge(signalBadge, SCAN_STATE_FAILED)
             confidenceText?.text = ""
             confidenceBar?.progress = 0
@@ -801,9 +816,10 @@ class FloatingWidgetService : Service() {
             }
 
             stopScanEffect()
-            stopEntryCountdown()
+            stopTradeCountdown()
             applySignalTheme(signal)
             applySignalBadge(bubbleSignal, signal, if (hasDecision) confidence else null)
+            updateBubbleSignal()
             applySignalBadge(signalBadge, signal, if (hasDecision) confidence else null)
 
             confidenceText?.text = if (hasDecision) "$confidence%" else ""
@@ -839,7 +855,7 @@ class FloatingWidgetService : Service() {
                 levelsText?.text = "Expiry ${seconds}s · Grade $grade · Trend $trend · $market"
             }
 
-            startEntryCountdown(analysis)
+            startTradeCountdown(analysis)
 
             reasonText?.text = analysis.optString("reason", "")
             voiceText?.text = analysis.optString("voice_summary", "")
@@ -1007,8 +1023,8 @@ class FloatingWidgetService : Service() {
 
         val confidence = analysis.optInt("confidence", 0).coerceIn(0, 100)
         analysis.put("confidence", confidence)
-        analysis.put("_entry_at", 0L)
-        analysis.put("_entry_until", 0L)
+        // The entry clock is kept so the widget can keep counting this trade
+        // down while it refuses a second one.
         analysis.put(
             "reason",
             (
@@ -1138,44 +1154,96 @@ class FloatingWidgetService : Service() {
     }
 
     /**
-     * Counts down to the candle open the model reported, so the trader sees
-     * "Entry in 7s" instead of a BUY that is already a few seconds old.
+     * Runs the trade clock on the widget: it counts down to the candle open,
+     * then counts the expiry down, and finally puts the Liven logo back so the
+     * bubble is idle again. The collapsed bubble carries the same clock, because
+     * that is all the trader can see over the broker app.
      */
-    private fun startEntryCountdown(analysis: JSONObject) {
-        stopEntryCountdown()
+    private fun startTradeCountdown(analysis: JSONObject) {
+        stopTradeCountdown()
         if (mode == MODE_FOREX) return
         val signal = analysis.optString("signal").uppercase(Locale.US)
         if (signal != "BUY" && signal != "SELL") return
         val entryAt = analysis.optLong("_entry_at", 0L)
         if (entryAt <= 0L) return
 
-        val seconds = analysis.optInt("duration_seconds", 60)
+        val seconds = analysis.optInt("duration_seconds", 60).coerceIn(5, 3_600)
+        val expiryAt = entryAt + seconds * 1_000L
         val expiry = analysis.optString("expiry_label").ifBlank { "${seconds}s" }
+        var entered = System.currentTimeMillis() >= entryAt
         val runnable = object : Runnable {
             override fun run() {
-                val left = entryAt - System.currentTimeMillis()
+                val now = System.currentTimeMillis()
                 when {
-                    left > 1_500L -> {
-                        timingText?.text = "Entry in ${((left + 999) / 1000).toInt()}s · $expiry"
-                        handler.postDelayed(this, 500L)
+                    now < entryAt -> {
+                        val left = ((entryAt - now + 999) / 1000).toInt().coerceAtLeast(1)
+                        updateBubbleTimer("$signal · ENTRY", formatClock(left))
+                        timingText?.text = "Entry in ${left}s · $expiry"
+                        handler.postDelayed(this, 250L)
                     }
 
-                    left > -1_500L -> {
-                        timingText?.text = "ENTRY NOW · $expiry"
-                        speak("Enter now.")
+                    now < expiryAt -> {
+                        if (!entered) {
+                            entered = true
+                            speak("Enter now.")
+                        }
+                        val left = ((expiryAt - now + 999) / 1000).toInt().coerceAtLeast(1)
+                        updateBubbleTimer("$signal · EXPIRY", formatClock(left))
+                        timingText?.text = "Expiry in ${left}s · $expiry"
+                        handler.postDelayed(this, 250L)
                     }
 
-                    else -> timingText?.text = "Entry window passed · $expiry"
+                    else -> endTradeCountdown(expiry)
                 }
             }
         }
-        entryCountdown = runnable
+        tradeCountdown = runnable
         handler.post(runnable)
     }
 
-    private fun stopEntryCountdown() {
-        entryCountdown?.let { handler.removeCallbacks(it) }
-        entryCountdown = null
+    private fun formatClock(seconds: Int): String =
+        String.format(Locale.US, "%d:%02d", seconds / 60, seconds % 60)
+
+    /** The trade is over: the bubble goes back to the Liven logo. */
+    private fun endTradeCountdown(expiry: String) {
+        stopTradeCountdown()
+        handler.post {
+            bubbleView?.setBackgroundResource(R.drawable.overlay_bubble)
+            bubbleMode?.setTextColor(BUBBLE_ACCENT)
+            expandButton?.setTextColor(BUBBLE_MUTED)
+            applySignalBadge(bubbleSignal, "")
+            updateBubbleIdle()
+            timingText?.text = "Trade window finished · $expiry"
+            updateStatus("Trade window finished · tap for the next signal")
+        }
+    }
+
+    private fun stopTradeCountdown() {
+        tradeCountdown?.let { handler.removeCallbacks(it) }
+        tradeCountdown = null
+    }
+
+    /** Collapsed bubble: the logo is what an idle widget shows. */
+    private fun updateBubbleIdle() {
+        bubbleLogo?.visibility = View.VISIBLE
+        bubbleSignal?.visibility = View.GONE
+        bubbleTimerGroup?.visibility = View.GONE
+    }
+
+    /** A delivered call without a live clock still shows its direction. */
+    private fun updateBubbleSignal() {
+        bubbleLogo?.visibility = View.GONE
+        bubbleTimerGroup?.visibility = View.GONE
+        bubbleSignal?.visibility = View.VISIBLE
+    }
+
+    /** Entry and expiry countdown, readable in the show-less bubble. */
+    private fun updateBubbleTimer(phase: String, clock: String) {
+        bubbleLogo?.visibility = View.GONE
+        bubbleSignal?.visibility = View.GONE
+        bubbleTimerGroup?.visibility = View.VISIBLE
+        bubblePhase?.text = phase
+        bubbleTimer?.text = clock
     }
 
     private fun captureAndAnalyze() {
@@ -1630,9 +1698,10 @@ class FloatingWidgetService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("AI Trading Assistant")
+            .setContentTitle("Liven")
             .setContentText("Auto analysis on · tap Signal for one live signal")
             .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setLargeIcon(BitmapFactory.decodeResource(resources, R.drawable.liven_logo))
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(openApp)
@@ -1699,6 +1768,10 @@ class FloatingWidgetService : Service() {
         dragHandle = null
         bubbleMode = null
         bubbleSignal = null
+        bubbleLogo = null
+        bubbleTimerGroup = null
+        bubblePhase = null
+        bubbleTimer = null
         signalBadge = null
         modeBadge = null
         confidenceText = null

@@ -1,4 +1,4 @@
-# AI Trading Assistant & Floating Overlay System
+# Liven & Floating Overlay System
 
 A production-ready monorepo with three deployable parts:
 

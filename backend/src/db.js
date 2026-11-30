@@ -269,7 +269,7 @@ const DEFAULT_PLANS = [
 const DEFAULT_SETTINGS = [
   ['affiliate_link', ''],
   ['support_contact_link', ''],
-  ['app_name', 'AI Trading Assistant'],
+  ['app_name', 'Liven'],
   ['app_icon_url', ''],
   ['default_plan_type', 'FREE'],
   ['crypto_network', 'BEP20'],
@@ -378,4 +378,14 @@ async function ensureDefaults(db) {
       timestamp(),
     ]);
   }
+
+  // Rebrand existing installs. A name the admin chose is left alone: only the
+  // untouched factory name is replaced.
+  await db.run(
+    "UPDATE app_settings SET setting_value = ?, updated_at = ? WHERE setting_key = 'app_name' AND setting_value = ?",
+    ['Liven', timestamp(), 'AI Trading Assistant'],
+  );
+  await db.run(
+    "UPDATE cms_pages SET content = REPLACE(content, 'AI Trading Assistant', 'Liven') WHERE content LIKE '%AI Trading Assistant%'",
+  );
 }

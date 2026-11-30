@@ -1,4 +1,4 @@
-# AI Trading Assistant — Mobile App
+# Liven — Mobile App
 
 React + Vite + TypeScript UI wrapped by Capacitor, with a native Kotlin bridge
 that draws a floating widget over other apps and captures the screen with
