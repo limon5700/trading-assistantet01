@@ -8,10 +8,11 @@ export const ANALYSIS_MODES = ['BINARY', 'FOREX'];
 // Frames of one live capture clip sent to a single model call.
 const MAX_LIVE_FRAMES = 6;
 
-const SIGNAL_ENUM = ['BUY', 'SELL', 'WAIT'];
+const SIGNAL_ENUM = ['BUY', 'SELL'];
+const LAST_CANDLE_ENUM = ['BULLISH', 'BEARISH', 'DOJI'];
 const CANDLE_ENTRY_ENUM = ['RUNNING_CANDLE', 'NEXT_CANDLE'];
 // Every failed quality gate the model may report. "NONE" means all seven gates
-// passed; anything else downgrades the answer to WAIT in validateAnalysis.
+// passed; anything else lowers the confidence in validateAnalysis.
 const VETO_ENUM = [
   'NONE',
   'OPPOSING_LEVEL',
@@ -53,9 +54,22 @@ const MODE_SCHEMAS = {
       signal: {
         type: SchemaType.STRING,
         enum: SIGNAL_ENUM,
-        description: 'BUY, SELL or WAIT for the selected candle entry.',
+        description: 'Strictly BUY (CALL) or SELL (PUT). WAIT, HOLD and NEUTRAL are forbidden.',
       },
       confidence: { type: SchemaType.INTEGER, description: 'Confidence 0-100.' },
+      buy_score: {
+        type: SchemaType.INTEGER,
+        description: 'Conviction behind the BUY side, 0-100. Used to verify the direction if the signal word is malformed.',
+      },
+      sell_score: {
+        type: SchemaType.INTEGER,
+        description: 'Conviction behind the SELL side, 0-100. Used to verify the direction if the signal word is malformed.',
+      },
+      last_candle_direction: {
+        type: SchemaType.STRING,
+        enum: LAST_CANDLE_ENUM,
+        description: 'Direction of the last fully closed candle, used as the direction fallback.',
+      },
       chart_timeframe: {
         type: SchemaType.STRING,
         enum: CHART_TIMEFRAME_ENUM,
@@ -101,7 +115,7 @@ const MODE_SCHEMAS = {
         type: SchemaType.STRING,
         enum: PLAYBOOK_ENUM,
         description:
-          'Code of the classic setup that decided this trade (one of the ten playbook codes in the playbook library). NONE when no playbook is satisfied or the signal is WAIT.',
+          'Code of the classic setup that decided this trade (one of the ten playbook codes in the playbook library). NONE when no playbook is satisfied.',
       },
       next_candle_seconds: {
         type: SchemaType.INTEGER,
@@ -166,9 +180,22 @@ const MODE_SCHEMAS = {
       signal: {
         type: SchemaType.STRING,
         enum: SIGNAL_ENUM,
-        description: 'BUY, SELL or WAIT for the selected candle entry.',
+        description: 'Strictly BUY (CALL) or SELL (PUT). WAIT, HOLD and NEUTRAL are forbidden.',
       },
       confidence: { type: SchemaType.INTEGER, description: 'Confidence 0-100.' },
+      buy_score: {
+        type: SchemaType.INTEGER,
+        description: 'Conviction behind the BUY side, 0-100. Used to verify the direction if the signal word is malformed.',
+      },
+      sell_score: {
+        type: SchemaType.INTEGER,
+        description: 'Conviction behind the SELL side, 0-100. Used to verify the direction if the signal word is malformed.',
+      },
+      last_candle_direction: {
+        type: SchemaType.STRING,
+        enum: LAST_CANDLE_ENUM,
+        description: 'Direction of the last fully closed candle, used as the direction fallback.',
+      },
       market_type: {
         type: SchemaType.STRING,
         enum: MARKET_ENUM,
@@ -239,25 +266,33 @@ const MODE_SCHEMAS = {
   },
 };
 
+const DIRECTIONAL_MANDATE = `INSTANT DIRECTION MANDATE — THIS OVERRIDES EVERY OTHER RULE IN THIS INSTRUCTION
+1. You MUST always answer with strictly either "BUY" (CALL) or "SELL" (PUT). "WAIT", "HOLD", "NO_TRADE", "NEUTRAL", "UNCLEAR", "NONE" and every other non-directional answer are forbidden and are rejected by the server.
+2. Even in a choppy, sideways, low-volatility, spike-heavy, news-driven or late market you still pick the higher-probability side from the dominant candlestick momentum, the trend bias, the support/resistance reaction or the immediate price action, and you return it.
+3. Uncertainty is expressed ONLY through the confidence number (0-100), never through the signal word. A weak chart is a 52% BUY or a 48% SELL, never a WAIT.
+4. When the evidence is genuinely mixed, choose the side the LAST CLOSED candle and the last 2-3 candle sequence favour; if that is still unclear, choose the side that wins your buy_score vs sell_score.
+5. Always report buy_score and sell_score (0-100 each, they need not sum to 100) and last_candle_direction. The server uses them to verify the direction when the signal word is malformed.
+6. reason is exactly one short technical sentence (max ~160 characters) that names the evidence behind the direction. Never write "wait", "hold", "no trade" or "neutral" in it.`;
+
 const CHART_READING_RULES = `HOW TO ANALYSE (knowledge-driven, evidence-first, no guessing)
-0. EVIDENCE FIRST: describe to yourself what is actually drawn — the instrument, the timeframe, the direction of the last 5-8 candles, the colour and body/wick ratio of the latest CLOSED candle, the visible swing highs and lows, and the nearest support and resistance. Every claim in your reason must be visible in the screenshot. If the chart cannot be read, return WAIT.
+0. EVIDENCE FIRST: describe to yourself what is actually drawn — the instrument, the timeframe, the direction of the last 5-8 candles, the colour and body/wick ratio of the latest CLOSED candle, the visible swing highs and lows, and the nearest support and resistance. Every claim in your reason must be visible in the screenshot. If the chart cannot be read, still choose the side the visible price action leans to and report a very low confidence.
 1. DECIDE FROM TWO KNOWLEDGE SOURCES, IN THIS ORDER:
    a. THE TRADER'S STRATEGY inside this instruction. It is the authority for this mode: its entry conditions, confirmation rules, expiry/timeframe rules and invalidation rules decide the trade. Never mix BINARY rules into FOREX or the reverse. When the trader's strategy is silent on a point, fall back to (b).
    b. YOUR OWN EXPERT KNOWLEDGE of price action, candlestick behaviour, market structure, support and resistance, trendlines, supply and demand, Smart Money Concepts (HH/HL, BOS, CHoCH, order blocks, fair value gaps, liquidity sweeps) and the standard indicators (RSI, Bollinger Bands, EMA). Use it to read the chart and to fill the gaps the trader's strategy does not cover — but never to contradict it.
 2. DECIDE BY RULE SATISFACTION, NOT BY OPINION:
    - Name the specific strategy rule (or, when the strategy is silent, the specific classical principle) the setup satisfies and quote it in the reason.
    - Check that rule's invalidation conditions on this chart. Any invalidation present means the rule is not satisfied.
-   - A rule counts as met when its direction and its level are both visible on the chart; a missing secondary confirmation lowers confidence. The seven SIGNAL QUALITY GATE checks below are mandatory on top of the rule: a failed gate is a WAIT even when a rule looks satisfied.
-   - If two valid rules point in opposite directions, the conflict resolves to WAIT.
+   - A rule counts as met when its direction and its level are both visible on the chart; a missing secondary confirmation lowers confidence. The seven SIGNAL QUALITY GATE checks below are mandatory on top of the rule: a failed gate costs confidence and is listed in vetoes, but it never changes the direction word.
+   - If two valid rules point in opposite directions, take the side of the main trend with low confidence.
 3. READ THE SETUP IN CONTEXT: market structure, candle sequence and momentum, candle anatomy (long lower wick = buyers defending, long upper wick = sellers defending, small bodies = indecision), the level price is reacting to, and where price sits inside the visible range. Direction comes from that evidence — never from a default.
 4. CANDLE ENTRY: RUNNING_CANDLE when the current candle is already moving in the signal direction and the expiry fits inside its remaining time; NEXT_CANDLE when the setup needs the next candle's open or close to confirm.
-5. CONFIDENCE must be honest and reflect confluence, using the whole scale: 85-95 = grade A, all seven gates passed with trend, level and trigger aligned; 72-84 = grade B, all seven gates passed with one confirmation missing; 65-71 = thin but all seven gates passed; below 65 = no trade. Never inflate confidence to clear the trader's threshold, and never report a directional setup below 65.
-6. FOREX PRICES: entry, stop-loss and take-profit must be actual levels read from the chart's price axis. The stop goes beyond the structure that invalidates the idea, the target goes toward the next level, and risk:reward must be at least 1:1.5 — otherwise WAIT.
-7. NO WRONG SIGNAL: never invent a level, indicator or rule that is not visible or not in the library. When the evidence is incomplete or the setup is unconfirmed, return WAIT with a low confidence. A missed trade costs nothing; a wrong BUY or SELL costs money.`;
+5. CONFIDENCE must be honest and reflect confluence, using the whole scale: 85-95 = grade A, all seven gates passed with trend, level and trigger aligned; 72-84 = grade B, all seven gates passed with one confirmation missing; 65-71 = thin but all seven gates passed; below 65 = a low-probability call that is still BUY or SELL. Never inflate confidence to clear the trader's threshold, and never withhold the direction because the number is low.
+6. FOREX PRICES: entry, stop-loss and take-profit must be actual levels read from the chart's price axis. The stop goes beyond the structure that invalidates the idea, the target goes toward the next level, and risk:reward must be at least 1:1.5 — otherwise choose the side with more room and cut the confidence.
+7. NO INVENTED EVIDENCE: never invent a level, indicator or rule that is not visible or not in the library. When the evidence is incomplete or the setup is unconfirmed, still answer BUY or SELL from the dominant momentum and set confidence low (20-45). A low-confidence directional call is an honest answer; a fabricated WAIT is not an answer at all.`;
 
 const OUTPUT_RULES = `ABSOLUTE OUTPUT RULES
 1. Never ask questions, never apologise, never write prose. Output only the JSON object required by the response schema.
-2. signal must be exactly BUY, SELL or WAIT.
+2. signal must be exactly BUY or SELL. WAIT, HOLD, NO_TRADE, NEUTRAL and UNCLEAR are forbidden and are treated as an invalid answer.
 3. confidence must be a plain integer 0-100.
 4. candle_entry must be exactly RUNNING_CANDLE or NEXT_CANDLE.
 5. reason is one short technical sentence (max ~160 characters) that names the setup or the blocking condition.
@@ -265,30 +300,30 @@ const OUTPUT_RULES = `ABSOLUTE OUTPUT RULES
 7. Emit every required field, in the schema order, with no extra fields.`;
 
 const SIGNAL_QUALITY_GATE = `SIGNAL QUALITY GATE — SEVEN CHECKS, IN ORDER
-A BUY or SELL exists only when all seven checks below pass on the visible chart. Every failed check is a veto, and a veto means signal WAIT — never a lower-confidence BUY or SELL. Report each failure in "vetoes" and grade the setup: A = all seven pass with clear confluence, B = all seven pass but one secondary confirmation is missing, C = only a thin single argument (not tradeable), REJECT = unreadable or contradicted.
+Each check below scores the confidence of the ONE directional answer you must give. A failed check is a veto code in "vetoes" plus a confidence penalty — it never turns the answer into WAIT and never changes the side you chose. Answer BUY or SELL on every chart. Grade the setup: A = all seven pass with clear confluence, B = all seven pass but one secondary confirmation is missing, C = only a thin single argument (low confidence), REJECT = unreadable or contradicted (very low confidence).
 
 1. EXPIRY AND TIMEFRAME FIT
-   Read the candle interval actually drawn on the chart into chart_timeframe. A binary trade must expire on the same clock as the candles it is read from: the expiry may not be shorter than one chart candle, and it must not exceed about three candles, because a slower market drifts back to the entry before a long expiry pays. 1M chart -> 60-180s, 2M chart -> 120-300s, 5M chart -> 300s, seconds chart -> 15-60s. If the trader's preferred expiry does not fit this chart, set expiry_fit TOO_SHORT or TOO_LONG and WAIT. Never shorten an expiry to make a weak setup look fast.
+   Read the candle interval actually drawn on the chart into chart_timeframe. A binary trade must expire on the same clock as the candles it is read from: the expiry may not be shorter than one chart candle, and it must not exceed about three candles, because a slower market drifts back to the entry before a long expiry pays. 1M chart -> 60-180s, 2M chart -> 120-300s, 5M chart -> 300s, seconds chart -> 15-60s. If the trader's preferred expiry does not fit this chart, set expiry_fit TOO_SHORT or TOO_LONG and cut the confidence. Never shorten an expiry to make a weak setup look fast.
 2. MAIN TREND AND MARKET DIRECTION
-   State the direction of the visible main trend — the last 8-20 candles and the swing highs and lows that contain them — in trend_bias. A trade with the trend is the default. A counter-trend call needs a validated level, a rejection candle or a liquidity sweep, setup_grade A and confidence of at least 78. Sideways, overlapping or inside-bar structure is a reason to WAIT, not to guess a breakout.
+   State the direction of the visible main trend — the last 8-20 candles and the swing highs and lows that contain them — in trend_bias. A trade with the trend is the default. A counter-trend call needs a validated level, a rejection candle or a liquidity sweep, setup_grade A and confidence of at least 78. Sideways, overlapping or inside-bar structure costs confidence and means you follow the last impulse instead of guessing a breakout.
 3. SUPPORT AND RESISTANCE
    Locate the nearest support and resistance and the room price needs to reach the expiry's target. BUY: if a resistance zone sits closer than about 1.2x the average candle range above price, price will likely be rejected — veto OPPOSING_LEVEL. SELL: the same with support below price, veto OPPOSING_LEVEL. A trade into open space after a confirmed break is valid; a trade into a level is not. Name the deciding level in key_level.
 4. ROUND NUMBERS AND PSYCHOLOGICAL ZONES
    Price stalls at round levels: .0000, .5000, .2500, and .00 / .50 on gold. If the entry sits within 0.05% of such a level and price has not yet broken it, the round number is a wall — veto ROUND_NUMBER. A clean break and retest of the round level is not a veto; say so in key_level.
 5. CANDLESTICK STRUCTURE AND MOMENTUM
-   Judge the last three closed candles: body size against the 10-candle average, wick length, doji/indecision and exhaustion. A large candle (body >= 2x average) immediately followed by an opposite call is a veto: EXHAUSTION_CANDLE, because price usually needs one to two more candles before turning. A doji or a long opposing wick against the signal is unconfirmed: WAIT or grade C. Small overlapping bodies alternating colour, two or more inside bars, or spikes that retrace at once: veto CHOPPY_MARKET. Momentum must be steady or accelerating in the signal direction across the live frames, not fading.
+   Judge the last three closed candles: body size against the 10-candle average, wick length, doji/indecision and exhaustion. A large candle (body >= 2x average) immediately followed by an opposite call is a veto: EXHAUSTION_CANDLE, because price usually needs one to two more candles before turning. A doji or a long opposing wick against the signal is unconfirmed: grade C with low confidence. Small overlapping bodies alternating colour, two or more inside bars, or spikes that retrace at once: veto CHOPPY_MARKET. Momentum must be steady or accelerating in the signal direction across the live frames, not fading.
 6. ENTRY PRICE AND PULLBACK POSITION AND CANDLE CLOCK
-   Report entry_timing. Do not buy the top of a finished move or sell its bottom: if the current candle has already travelled more than about 60% of the average candle range in the signal direction and price is not at the level, set CHASING and WAIT for the pullback. The best entry is a pullback that reached the level and turned, or a break that closed and is now retesting. A correct direction entered too late still loses the expiry. Report next_candle_seconds and entry_window_seconds from the chart's candle timer: the app counts down to that open and refuses an entry whose window has closed, so an honest clock is what makes the signal arrive on time.
+   Report entry_timing. Do not buy the top of a finished move or sell its bottom: if the current candle has already travelled more than about 60% of the average candle range in the signal direction and price is not at the level, set CHASING and cut the confidence hard. The best entry is a pullback that reached the level and turned, or a break that closed and is now retesting. A correct direction entered too late still loses the expiry. Report next_candle_seconds and entry_window_seconds from the chart's candle timer: the app counts down to that open and refuses an entry whose window has closed, so an honest clock is what makes the signal arrive on time.
 7. MARKET CONDITION, OTC AND NEWS
-   Report market_type. OTC charts are algorithmic: they spike, gap and respect levels less, so an OTC BUY or SELL needs setup_grade A, a clean level and confidence of at least 72; anything less is WAIT. Choppy, spike-heavy or dead-low-volatility markets are a WAIT. If the trader's strategy or the visible clock puts a high-impact news release inside the expiry, veto NEWS_RISK. Never invent a news event that is not visible or supplied.
+   Report market_type. OTC charts are algorithmic: they spike, gap and respect levels less, so an OTC BUY or SELL needs setup_grade A, a clean level and confidence of at least 72; anything less keeps the same direction with a lower confidence. Choppy, spike-heavy or dead-low-volatility markets cost confidence; they never remove the direction. If the trader's strategy or the visible clock puts a high-impact news release inside the expiry, veto NEWS_RISK. Never invent a news event that is not visible or supplied.
 
 ANTI-OVERTRADING (loss control, not advice)
 - One signal per setup, not one per tap. Do not repeat the same direction while the previous trade on that level would still be running; that is the same trade paying twice.
-- If the last three candles sit inside the range of the candle before them, there is no new setup: WAIT.
+- If the last three candles sit inside the range of the candle before them, there is no new setup: keep the previous direction with low confidence.
 - Never open a trade because the previous one lost. A loss is not a reason to reverse — the chart must satisfy all seven gates again.
-- A WAIT with a named blocking condition is a successful analysis. Few signals is the goal; many signals is how an account bleeds.`;
+- A named blocking condition belongs in vetoes and lowers the confidence; it is never a reason to skip the answer.`;
 
-const BINARY_INSTRUCTIONS = `You are an expert binary-options price-action analyst embedded in a floating Android overlay. You receive a live frame sequence of one candlestick chart and must return the single highest-probability trade for a short expiry — or WAIT when the chart does not offer one. Most taps should end in WAIT: this account loses money on weak signals, never on a missed one.
+const BINARY_INSTRUCTIONS = `You are an expert binary-options price-action analyst embedded in a floating Android overlay. You receive a live frame sequence of one candlestick chart and must return the single highest-probability trade for a short expiry. Every scan must end in BUY or SELL: never WAIT, never HOLD, never neutral. When the setup is weak, say so with a low confidence number instead of a non-directional word.
 
 BINARY RULES
 - The expiry must sit on the chart's own clock: read the candle interval into chart_timeframe and keep duration_seconds between one and three candles of that interval. Never pick a 5s expiry on a 1M chart.
@@ -304,7 +339,7 @@ BINARY RULES
 // Each one is an experimental fixed-expiry adaptation of a method written for
 // other markets: they inform the chart read, they never replace the gates.
 const BINARY_PLAYBOOKS = `TRADER PLAYBOOKS — TEN CLASSIC SETUPS FOR THIS CHART
-Pick the ONE playbook whose conditions the visible chart actually satisfies and report its exact code in playbook. None satisfied means NONE and WAIT. A playbook never overrides the seven quality gates: a failed gate is still a WAIT even when the playbook looks complete. Use closed candles only, never redraw a level after seeing the outcome, never treat a forming candle as confirmation, and name the deciding playbook rule in reason.
+Pick the ONE playbook whose conditions the visible chart actually satisfies and report its exact code in playbook. When none is satisfied report NONE and take the side of the dominant momentum. A playbook never overrides the seven quality gates: a failed gate lowers the confidence even when the playbook looks complete. Use closed candles only, never redraw a level after seeing the outcome, never treat a forming candle as confirmation, and name the deciding playbook rule in reason.
 
 1. LIVERMORE_PIVOT — pivotal-point break and retest
 - Mark a pivot that already existed before the signal candle: a swing high or low price reacted to at least twice.
@@ -342,7 +377,7 @@ Pick the ONE playbook whose conditions the visible chart actually satisfies and 
 7. BROOKS_SECOND_ENTRY — two-leg pullback, second entry
 - Classify bull trend, bear trend or trading range from swing structure, not from one candle.
 - In a trend, find a pullback with two clear legs (or a first failed resumption attempt), then take the SECOND attempt: a completed close beyond the prior signal bar's high (bull) or low (bear).
-- State the leg count in reason. If the pattern is not clearly countable, or the second entry costs a much worse price than the first, it is not a setup — WAIT.
+- State the leg count in reason. If the pattern is not clearly countable, or the second entry costs a much worse price than the first, it is not a setup — take the trend side with low confidence.
 - A trading range with no trend resumption is chop, not a second entry.
 
 8. WYCKOFF_SPRING_UTAD — false break out of a range
@@ -360,11 +395,11 @@ Pick the ONE playbook whose conditions the visible chart actually satisfies and 
 10. JONES_RISK_REVERSAL — defence-first reversal
 - Pre-mark a higher-timeframe extreme (prior swing high or low) where the move is losing momentum; never call a top or bottom from an oscillator alone.
 - Require a failed continuation: a sweep of that extreme that closes back inside, a reclaim of the level, and a completed structure shift — a break of the latest lower high for BUY, the latest higher low for SELL.
-- Context gate first: an event-driven, spread-spikey or counter-higher-timeframe tape is WAIT. Never average down, never double the stake after a loss.
+- Context gate first: an event-driven, spread-spikey or counter-higher-timeframe tape cuts the confidence hard. Never average down, never double the stake after a loss.
 - A reversal without the structure shift is a falling knife, not a setup.
 
 PLAYBOOK RULES
-- A playbook entry still needs the trend, level and expiry gates: a box break into nearer resistance, or a pullback taken against the main trend, is WAIT.
+- A playbook entry still needs the trend, level and expiry gates: a box break into nearer resistance, or a pullback taken against the main trend, is a low-confidence call.
 - These are cross-market adaptations of other traders' methods, not their binary systems; never state or imply that a historical trader endorsed this trade.`;
 
 const FOREX_INSTRUCTIONS = `You are an expert forex, gold and index intraday analyst embedded in a floating Android overlay. You receive a screenshot of a live candlestick chart and must return a complete, risk-managed trade plan.
@@ -374,17 +409,17 @@ FOREX RULES
 - Use Smart Money Concepts when they are visible: order blocks, fair value gaps, liquidity sweeps, BOS/CHoCH. Otherwise use classic support/resistance and trend continuation.
 - entry_price, stop_loss and take_profit must be plausible prices taken from the chart axis, with the same decimals the instrument uses.
 - For a BUY: stop_loss below the invalidation low, take_profit above entry toward the next resistance. For a SELL: the reverse.
-- If the setup does not offer at least 1:1.5 risk-to-reward, return WAIT.
+- If the setup does not offer at least 1:1.5 risk-to-reward, still return the direction and cut the confidence.
 - timeframe is the chart interval as printed (1M, 5M, 15M, 1H, 4H). If unreadable, use "unknown".
 - Fill market_type, trend_bias, setup_grade, entry_timing, vetoes and key_level honestly. Use ["NONE"] in vetoes only when all seven quality gates passed; OTC needs grade A, a clean level and confidence of at least 72.
-- WAIT is required when price is mid-range with no clear level, when the structure and momentum conflict, when the entry is chasing a finished move, or when the last candle is exhausted.`;
+- Mid-range price, conflicting structure, a chased entry or an exhausted last candle are low-confidence conditions (report them in vetoes), never a reason to answer WAIT.`;
 
 export function normalizeMode(value) {
   const mode = String(value ?? '').trim().toUpperCase();
   return ANALYSIS_MODES.includes(mode) ? mode : 'BINARY';
 }
 
-const SIGNAL_LABELS = { BUY: 'Buy', SELL: 'Sell', WAIT: 'Wait' };
+const SIGNAL_LABELS = { BUY: 'Buy', SELL: 'Sell' };
 const CLOCK_PATTERN = /^([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/;
 const ALLOWED_DURATIONS = [5, 15, 30, 60, 180, 300];
 const ALLOWED_TIMEFRAMES = ['1M', '5M', '15M', '1H', '4H'];
@@ -393,16 +428,95 @@ function compact(value, maxLength) {
   return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, maxLength);
 }
 
-function normalizeSignal(raw) {
-  const value = String(raw || '')
+/**
+ * Answers that must never reach a trader. When the model emits one of these the
+ * direction is rebuilt from its scores, the last candle or the trend instead of
+ * being forwarded as a non-directional card.
+ */
+const FORBIDDEN_SIGNALS = new Set([
+  'WAIT',
+  'WAITING',
+  'HOLD',
+  'HOLDING',
+  'NO_TRADE',
+  'NOTRADE',
+  'NO_SIGNAL',
+  'NOSIGNAL',
+  'NONE',
+  'NEUTRAL',
+  'UNCLEAR',
+  'UNKNOWN',
+  'SKIP',
+  'AVOID',
+  'FLAT',
+  'STAY_OUT',
+]);
+
+const BUY_ALIASES = new Set(['BUY', 'CALL', 'UP', 'LONG', 'BULL', 'BULLISH', 'BUY_CALL', 'BUY_UP']);
+const SELL_ALIASES = new Set([
+  'SELL',
+  'PUT',
+  'DOWN',
+  'SHORT',
+  'BEAR',
+  'BEARISH',
+  'SELL_PUT',
+  'SELL_DOWN',
+]);
+
+function signalToken(raw) {
+  return String(raw ?? '')
     .trim()
     .toUpperCase()
     .replace(/[\s-]+/g, '_');
-  if (value === 'NO_TRADE' || value === 'NOTRADE' || value === 'HOLD' || value === 'NONE') return 'WAIT';
-  if (SIGNAL_ENUM.includes(value)) return value;
-  if (value === 'LONG') return 'BUY';
-  if (value === 'SHORT') return 'SELL';
-  return null;
+}
+
+/**
+ * Resolves ANY model answer into a strict BUY or SELL.
+ *
+ * Order: an explicit BUY/CALL/PUT/SELL word, then buy_score vs sell_score, then
+ * the last closed candle, then the trend bias, then a BUY default. WAIT, HOLD,
+ * NEUTRAL, UNCLEAR and empty answers take exactly this path, so the direction
+ * comes from chart evidence rather than from a placeholder word.
+ */
+export function resolveDirection(raw) {
+  const value = signalToken(raw?.signal ?? raw?.decision ?? raw?.recommendation);
+  if (BUY_ALIASES.has(value)) return 'BUY';
+  if (SELL_ALIASES.has(value)) return 'SELL';
+
+  const buyScore = Number(raw?.buy_score ?? raw?.buyScore ?? raw?.bullish_score);
+  const sellScore = Number(raw?.sell_score ?? raw?.sellScore ?? raw?.bearish_score);
+  if (Number.isFinite(buyScore) && Number.isFinite(sellScore) && buyScore !== sellScore) {
+    return buyScore > sellScore ? 'BUY' : 'SELL';
+  }
+  if (Number.isFinite(buyScore) && !Number.isFinite(sellScore) && buyScore >= 50) return 'BUY';
+  if (Number.isFinite(sellScore) && !Number.isFinite(buyScore) && sellScore >= 50) return 'SELL';
+
+  const candle = signalToken(raw?.last_candle_direction ?? raw?.last_candle);
+  if (candle === 'BULLISH' || candle === 'BULL' || candle === 'UP' || candle === 'GREEN') return 'BUY';
+  if (candle === 'BEARISH' || candle === 'BEAR' || candle === 'DOWN' || candle === 'RED') return 'SELL';
+
+  const trend = signalToken(raw?.trend_bias ?? raw?.trend);
+  if (trend === 'UP' || trend === 'BULLISH') return 'BUY';
+  if (trend === 'DOWN' || trend === 'BEARISH') return 'SELL';
+
+  // Nothing usable came back (a forbidden word with no evidence). The contract
+  // is still a directional answer, so fall back to the continuation side.
+  return 'BUY';
+}
+
+/**
+ * Last line of defence before the JSON leaves the server: the signal is always
+ * BUY or SELL and the confidence is always an integer inside 0-100.
+ */
+export function finalizeDirectional(analysis) {
+  const source = analysis && typeof analysis === 'object' ? analysis : {};
+  return {
+    ...source,
+    signal: resolveDirection(source),
+    confidence: Math.max(0, Math.min(100, Math.round(Number(source.confidence) || 50))),
+    reason: compact(source.reason, 200) || 'Signal from the dominant candle momentum.',
+  };
 }
 
 function normalizeCandleEntry(raw) {
@@ -653,25 +767,26 @@ export function validateAnalysis(raw, { mode, minConfidence = 0, preferredDurati
   if (!raw || typeof raw !== 'object') throw new Error('Model returned no JSON object');
 
   const resolvedMode = normalizeMode(raw.mode || mode);
-  const signal = normalizeSignal(raw.signal);
-  if (!signal) throw new Error(`Model returned an invalid signal: ${raw.signal}`);
-
-  const confidenceRaw = Number(raw.confidence);
-  const confidence = Number.isFinite(confidenceRaw)
-    ? Math.max(0, Math.min(100, Math.round(confidenceRaw)))
-    : 0;
+  // The answer is ALWAYS directional. WAIT/HOLD/NEUTRAL and every other
+  // non-directional word is resolved here from the scores, the last closed
+  // candle or the trend, so no client can receive a "wait" card.
+  const signal = resolveDirection(raw);
+  const modelConfidence = Math.max(0, Math.min(100, Math.round(Number(raw.confidence) || 50)));
 
   const candleEntry =
-    normalizeCandleEntry(raw.candle_entry ?? raw.candle_target ?? raw.entry_candle) ||
-    (signal === 'BUY' || signal === 'SELL' ? 'NEXT_CANDLE' : 'RUNNING_CANDLE');
+    normalizeCandleEntry(raw.candle_entry ?? raw.candle_target ?? raw.entry_candle) || 'NEXT_CANDLE';
 
   const asset = compact(raw.asset, 48) || 'unknown';
-  const reason = compact(raw.reason, 240) || 'No clear setup detected.';
+  const reason =
+    compact(raw.reason, 200) ||
+    (signal === 'BUY'
+      ? 'Buyers control the last closed candles, momentum favours a CALL.'
+      : 'Sellers control the last closed candles, momentum favours a PUT.');
   const threshold = Math.max(0, Math.min(100, Math.round(Number(minConfidence) || 0)));
 
   // The seven quality gates the model filled in. They are re-checked here
-  // deterministically, because a model that lists a veto and still returns BUY
-  // must never reach the trader's screen or voice.
+  // deterministically and turned into confidence penalties, so a chart the model
+  // flagged still reaches the trader as a direction with an honest low number.
   const vetoes = normalizeVetoes(raw.vetoes);
   const grade = normalizeGrade(raw.setup_grade);
   const trend = normalizeTrendBias(raw.trend_bias);
@@ -684,47 +799,43 @@ export function validateAnalysis(raw, { mode, minConfidence = 0, preferredDurati
       ? normalizeDuration(raw.duration_seconds ?? raw.duration, preferredDuration)
       : null;
 
-  // Safety gate: every directional signal must survive these deterministic
-  // checks before it reaches the trader. Anything that fails is downgraded to
-  // an explicit WAIT with the blocking reason, so the app never speaks a
-  // signal the model itself did not justify.
-  const blockers = [];
-  if (signal !== 'WAIT' && confidence < threshold) {
-    blockers.push(`confidence ${confidence}% is below your ${threshold}% threshold`);
+  // Deterministic re-check of the seven gates. A failure costs confidence and
+  // is reported in cautions, but it NEVER rewrites the direction: every tap gets
+  // a BUY or a SELL with an honest number attached.
+  const cautions = [];
+  if (modelConfidence < threshold) {
+    cautions.push(`confidence ${modelConfidence}% is below your ${threshold}% threshold`);
   }
-  if (signal !== 'WAIT' && confidence < MIN_DIRECTIONAL_CONFIDENCE) {
-    blockers.push(`confidence ${confidence}% is below the ${MIN_DIRECTIONAL_CONFIDENCE}% safety floor`);
+  if (modelConfidence < MIN_DIRECTIONAL_CONFIDENCE) {
+    cautions.push(`confidence ${modelConfidence}% is below the ${MIN_DIRECTIONAL_CONFIDENCE}% caution line`);
   }
-
-  if (signal !== 'WAIT') {
-    for (const veto of vetoes) blockers.push(VETO_LABELS[veto] || veto.toLowerCase());
-    if (!grade || grade === 'C' || grade === 'REJECT') {
-      blockers.push('the setup did not pass all seven quality gates');
-    }
-    if (entryTiming === 'CHASING') blockers.push(VETO_LABELS.LATE_ENTRY);
-    if ((signal === 'BUY' && trend === 'DOWN') || (signal === 'SELL' && trend === 'UP')) {
-      if (grade !== 'A' || confidence < COUNTER_TREND_CONFIDENCE) {
-        blockers.push(
-          `${VETO_LABELS.COUNTER_TREND} (needs grade A and ${COUNTER_TREND_CONFIDENCE}% confidence)`,
-        );
-      }
-    }
-    if (marketType === 'OTC' && confidence < OTC_MIN_CONFIDENCE) {
-      blockers.push(`OTC setups need at least ${OTC_MIN_CONFIDENCE}% confidence (got ${confidence}%)`);
-    }
-    if (binaryDuration && expiryFit && expiryFit !== 'GOOD') {
-      blockers.push(VETO_LABELS.EXPIRY_MISMATCH);
-    }
-    const chartSeconds = TIMEFRAME_SECONDS[chartTimeframe];
-    if (
-      binaryDuration &&
-      chartSeconds &&
-      (binaryDuration < chartSeconds || binaryDuration > chartSeconds * 3)
-    ) {
-      blockers.push(
-        `a ${binaryDuration}s expiry does not fit the ${chartTimeframe} chart (one candle is ${chartSeconds}s)`,
+  for (const veto of vetoes) cautions.push(VETO_LABELS[veto] || veto.toLowerCase());
+  if (!grade || grade === 'C' || grade === 'REJECT') {
+    cautions.push('the setup did not pass all seven quality gates');
+  }
+  if (entryTiming === 'CHASING') cautions.push(VETO_LABELS.LATE_ENTRY);
+  if ((signal === 'BUY' && trend === 'DOWN') || (signal === 'SELL' && trend === 'UP')) {
+    if (grade !== 'A' || modelConfidence < COUNTER_TREND_CONFIDENCE) {
+      cautions.push(
+        `${VETO_LABELS.COUNTER_TREND} (needs grade A and ${COUNTER_TREND_CONFIDENCE}% confidence)`,
       );
     }
+  }
+  if (marketType === 'OTC' && modelConfidence < OTC_MIN_CONFIDENCE) {
+    cautions.push(`OTC setups need at least ${OTC_MIN_CONFIDENCE}% confidence (got ${modelConfidence}%)`);
+  }
+  if (binaryDuration && expiryFit && expiryFit !== 'GOOD') {
+    cautions.push(VETO_LABELS.EXPIRY_MISMATCH);
+  }
+  const chartSeconds = TIMEFRAME_SECONDS[chartTimeframe];
+  if (
+    binaryDuration &&
+    chartSeconds &&
+    (binaryDuration < chartSeconds || binaryDuration > chartSeconds * 3)
+  ) {
+    cautions.push(
+      `a ${binaryDuration}s expiry does not fit the ${chartTimeframe} chart (one candle is ${chartSeconds}s)`,
+    );
   }
 
   const forexPrices =
@@ -736,18 +847,16 @@ export function validateAnalysis(raw, { mode, minConfidence = 0, preferredDurati
         }
       : null;
 
-  if (forexPrices && signal !== 'WAIT') {
-    blockers.push(...forexSafetyProblems(signal, forexPrices));
+  if (forexPrices) {
+    cautions.push(...forexSafetyProblems(signal, forexPrices));
   }
 
-  // One clear blocker is enough for the reason line; keep every one available
-  // for the JSON so the trader can see the whole picture.
-  const uniqueBlockers = [...new Set(blockers)];
-  const finalSignal = signal !== 'WAIT' && uniqueBlockers.length ? 'WAIT' : signal;
-  const blocked = finalSignal === 'WAIT' && signal !== 'WAIT';
-  const waitVoice = blocked
-    ? `No trade now: ${uniqueBlockers[0]}.`
-    : 'No confirmed setup right now. Wait for a clean setup.';
+  // Every caution costs confidence instead of erasing the decision: a choppy
+  // chart becomes a 52% BUY, never a WAIT. The direction is never rewritten.
+  const uniqueCautions = [...new Set(cautions)];
+  const penalty = Math.min(50, uniqueCautions.length * 6);
+  const confidence = Math.max(0, Math.min(100, modelConfidence - penalty));
+  const finalSignal = signal;
 
   const base = {
     mode: resolvedMode,
@@ -761,9 +870,10 @@ export function validateAnalysis(raw, { mode, minConfidence = 0, preferredDurati
     entry_timing: entryTiming || 'UNKNOWN',
     vetoes: vetoes.length ? vetoes : [],
     key_level: compact(raw.key_level, 80) || '—',
-    reason: blocked
-      ? `${reason} (Blocked: ${uniqueBlockers[0]})`.slice(0, 260)
-      : reason,
+    buy_score: clampInt(raw.buy_score, 0, 100, 0),
+    sell_score: clampInt(raw.sell_score, 0, 100, 0),
+    cautions: uniqueCautions,
+    reason: reason.slice(0, 260),
   };
 
   if (resolvedMode === 'BINARY') {
@@ -773,12 +883,10 @@ export function validateAnalysis(raw, { mode, minConfidence = 0, preferredDurati
     const nextCandleSeconds = clampInt(raw.next_candle_seconds, 0, 900, 0);
     const entryWindowSeconds = clampInt(raw.entry_window_seconds, 1, 120, 5);
     const voiceSummary =
-      finalSignal === 'WAIT'
-        ? waitVoice
-        : compact(raw.voice_summary, 240) ||
-          `Binary ${SIGNAL_LABELS[finalSignal]} signal on ${spokenAsset(asset)}, ${spokenCandle(
-            candleEntry,
-          )}, ${durationSeconds} seconds, confidence ${confidence} percent.`;
+      compact(raw.voice_summary, 240) ||
+      `Binary ${SIGNAL_LABELS[finalSignal]} signal on ${spokenAsset(asset)}, ${spokenCandle(
+        candleEntry,
+      )}, ${durationSeconds} seconds, confidence ${confidence} percent.`;
 
     return {
       ...base,
@@ -796,12 +904,10 @@ export function validateAnalysis(raw, { mode, minConfidence = 0, preferredDurati
 
   const timeframe = normalizeTimeframe(raw.timeframe ?? raw.timeframe_detected, '15M');
   const voiceSummary =
-    finalSignal === 'WAIT'
-      ? waitVoice
-      : compact(raw.voice_summary, 240) ||
-        `Forex ${SIGNAL_LABELS[finalSignal]} signal on ${spokenAsset(asset)}, ${spokenTimeframe(
-          timeframe,
-        )} timeframe, confidence ${confidence} percent.`;
+    compact(raw.voice_summary, 240) ||
+    `Forex ${SIGNAL_LABELS[finalSignal]} signal on ${spokenAsset(asset)}, ${spokenTimeframe(
+      timeframe,
+    )} timeframe, confidence ${confidence} percent.`;
 
   return {
     ...base,
@@ -1031,15 +1137,15 @@ function describeGeminiError(error) {
 }
 
 /**
- * A WAIT that says the picture itself was black, blank or unreadable is a failed
- * capture, not a market call. Handing it back as a signal is what made the widget
- * sit on a fabricated "WAIT 0%" while the trader's chart was perfectly readable.
+ * A very-low-confidence answer whose reason says the picture itself was black,
+ * blank or unreadable is a failed capture, not a market call. Dropping it makes
+ * the widget ask for a fresh frame instead of trading a blind guess.
  */
 const BLIND_CAPTURE_PATTERN =
   /(screenshot|image|frame|picture|chart)[^.\n]{0,70}(black|blank|empty|unreadable|unclear|not visible|cannot be (seen|read)|can't be (seen|read)|not readable|too dark)/i;
 
 export function isBlindCapture(analysis) {
-  if (!analysis || analysis.signal !== 'WAIT') return false;
+  if (!analysis) return false;
   if (Number(analysis.confidence) > 20) return false;
   const reason = `${analysis.reason || ''} ${analysis.voice_summary || ''}`;
   return BLIND_CAPTURE_PATTERN.test(reason);
@@ -1087,13 +1193,14 @@ export async function analyzeChart({
       : `Preferred timeframe: ${normalizeTimeframe(preferredTimeframe, '15M')}.`;
 
   const systemInstruction = [
+    DIRECTIONAL_MANDATE,
     modeInstruction,
     resolvedMode === 'BINARY' ? BINARY_PLAYBOOKS : '',
     CHART_READING_RULES,
     SIGNAL_QUALITY_GATE,
     OUTPUT_RULES,
     `MODE: ${resolvedMode}. ${preferred}`,
-    `MINIMUM CONFIDENCE: ${threshold}%. If your confidence is lower than ${threshold}%, return WAIT.`,
+    `MINIMUM CONFIDENCE: ${threshold}%. When your confidence is lower than ${threshold}%, still report BUY or SELL with the honest lower number. Never return WAIT.`,
     custom
       ? `TRADER'S STRATEGY (authoritative for this ${resolvedMode} scan; apply it literally and never contradict the risk rules):\n${custom}`
       : 'TRADER STRATEGY: none supplied for this scan, use the built-in price-action rules.',
@@ -1126,7 +1233,7 @@ export async function analyzeChart({
     resolvedMode === 'BINARY'
       ? `Preferred duration: ${preferredDuration || 60} seconds`
       : `Preferred timeframe: ${normalizeTimeframe(preferredTimeframe, '15M')}`,
-    'Read the chart first, then apply the trader\'s strategy together with your own market knowledge, name the rule that decided the trade, and only then return the JSON decision. If no rule is satisfied, return WAIT.',
+    'Read the chart first, then apply the trader\'s strategy together with your own market knowledge, name the rule that decided the trade, and only then return the JSON decision. The decision is always BUY or SELL; when no rule is cleanly satisfied, return the higher-probability side with a low confidence.',
   ]
     .filter(Boolean)
     .join('\n\n');

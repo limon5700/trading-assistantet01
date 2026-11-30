@@ -1,7 +1,7 @@
 import express from 'express';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
-import { analyzeChart, normalizeMode } from '../services/gemini.js';
+import { analyzeChart, finalizeDirectional, normalizeMode } from '../services/gemini.js';
 import { config } from '../config.js';
 import { requireUser } from '../auth.js';
 import { findUserById, logActivity } from '../services/accounts.js';
@@ -144,17 +144,21 @@ function applySignalCooldown(userId, analysis) {
   }
 
   const previous = recentSignals.get(key);
-  if (analysis.signal === 'WAIT') return { analysis, cooldownSeconds: 0 };
+  if (analysis.signal !== 'BUY' && analysis.signal !== 'SELL') {
+    return { analysis, cooldownSeconds: 0 };
+  }
 
   if (previous && previous.until > now) {
     const secondsLeft = Math.ceil((previous.until - now) / 1000);
+    // The card keeps its direction and only drops confidence: a tap must never
+    // come back as "WAIT", even while the previous trade is still running.
     return {
       analysis: {
         ...analysis,
-        signal: 'WAIT',
-        confidence: 0,
-        reason: `Cooldown: last ${previous.signal} trade is still open for ${secondsLeft}s. No new trade until it expires.`,
-        voice_summary: `Cooldown. The last trade still has ${secondsLeft} seconds to run. No new trade yet.`,
+        confidence: Math.min(analysis.confidence, 40),
+        reason:
+          `Cooldown ${secondsLeft}s: last ${previous.signal} still open. ${analysis.reason}`.slice(0, 260),
+        voice_summary: `Cooldown, ${secondsLeft} seconds left on the last trade. The chart still favours ${analysis.signal}.`,
       },
       cooldownSeconds: secondsLeft,
     };
@@ -235,7 +239,12 @@ router.post('/analyze-chart', analyzeLimiter, requireUser, upload.single('image'
       preferredTimeframe,
     });
 
-    const { analysis, cooldownSeconds } = applySignalCooldown(user.id, freshAnalysis);
+    // Final guard before the response leaves the server: the signal is always
+    // BUY or SELL and the confidence always an integer inside 0-100.
+    const { analysis, cooldownSeconds } = applySignalCooldown(
+      user.id,
+      finalizeDirectional(freshAnalysis),
+    );
 
     // Where the seconds went on the server: the model call versus everything
     // else in the route. The widget adds its own capture/upload numbers.

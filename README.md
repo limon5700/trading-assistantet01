@@ -24,7 +24,7 @@ Android overlay ──screenshot + time + timezone──┘
    {signal, confidence, entry_time, asset, timeframe, reason, voice_summary}
                               │
                               ▼
-               Floating widget: BUY / SELL / WAIT
+          Floating widget: BUY / SELL with 0-100% confidence
 ```
 
 ## Quick start

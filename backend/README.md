@@ -111,7 +111,7 @@ present and no prose or extra keys can leak through:
 }
 ```
 
-- `signal` is `BUY`, `SELL` or `NO_TRADE`.
+- `signal` is strictly `BUY` or `SELL`; uncertainty is carried by the confidence number, never by a WAIT/NO_TRADE word.
 - `confidence` is clamped to an integer 0–100.
 - `entry_time` is `Next Candle` for an immediate entry, otherwise local 24h
   `HH:MM`; anything malformed falls back to `Next Candle`.
@@ -204,5 +204,6 @@ location / {
   multi-instance deployments put a shared store (Redis) behind
   `express-rate-limit`.
 - Screenshots are analysed in memory and never written to disk.
-- `NO_TRADE` is a first-class answer; the model is instructed to prefer it when
-  the chart or the knowledge base rules do not justify a trade.
+- `WAIT`/`NO_TRADE`/`NEUTRAL` are never returned: a chart that fails the quality
+  gates still gets the higher-probability side with a lower `confidence`, and the
+  failed gates are reported in `vetoes` and `cautions`.

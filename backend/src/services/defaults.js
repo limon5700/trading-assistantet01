@@ -63,14 +63,14 @@ AI Trading Assistant was built for traders who already watch price action all da
 1. You start the floating widget over any trading platform on your phone and grant screen-capture consent.
 2. The widget captures the chart on a short cycle and sends the frame to our server.
 3. Gemini Vision analyses price action, candle sequence, support and resistance, structure and the active strategy library for your selected mode.
-4. The result comes back as strict JSON: BUY, SELL or WAIT, the candle target (running or next), duration or timeframe, confidence, and a plain-language reason.
+4. The result comes back as strict JSON: BUY or SELL, the candle target (running or next), duration or timeframe, a confidence percentage and a plain-language reason. A weak chart lowers the confidence instead of withholding the direction.
 5. Tap the widget and the current signal is delivered on screen and spoken aloud.
 
 ## Binary and Forex modes
 Binary mode is tuned for short expiries: candle-entry timing, duration in seconds and price-action triggers. Forex mode is tuned for structured risk: timeframe, entry price, stop loss and take profit. Each mode has its own strategy library, which our analysts and admins maintain, and you can add your own rules in Settings.
 
 ## What we believe
-- Discipline beats prediction. A confident WAIT is a valid signal.
+- Discipline beats prediction. A low-confidence call is stated as such, not dressed up as certainty.
 - A signal without a reason is useless, so every result explains itself.
 - Your strategy is yours. Custom rules you write are sent only with your own scans.
 - Risk management comes first: stop loss, position size and a hard daily limit.

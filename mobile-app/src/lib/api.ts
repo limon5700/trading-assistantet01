@@ -57,7 +57,8 @@ export type SignalMode = 'BINARY' | 'FOREX';
 export type CandleEntry = 'RUNNING_CANDLE' | 'NEXT_CANDLE';
 
 interface AnalysisBase {
-  signal: 'BUY' | 'SELL' | 'WAIT';
+  /** The server never returns a non-directional answer. */
+  signal: 'BUY' | 'SELL';
   confidence: number;
   asset: string;
   candle_entry: CandleEntry;
