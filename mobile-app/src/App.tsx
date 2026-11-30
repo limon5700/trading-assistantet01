@@ -6,8 +6,11 @@ import { AuthScreen } from './screens/AuthScreen';
 import { ActivationGate } from './screens/ActivationGate';
 import { ControlHub } from './screens/ControlHub';
 import { SettingsScreen } from './screens/SettingsScreen';
+import { AccountScreen } from './screens/AccountScreen';
+import { BinarySettingsScreen } from './screens/BinarySettingsScreen';
+import { ForexSettingsScreen } from './screens/ForexSettingsScreen';
 
-type Screen = 'hub' | 'settings';
+type Screen = 'hub' | 'settings' | 'account' | 'binary' | 'forex';
 
 export default function App() {
   const { booting, user, token } = useSession();
@@ -37,9 +40,20 @@ export default function App() {
   if (!user) return <AuthScreen />;
   if (user.account_status !== 'ACTIVE') return <ActivationGate />;
 
-  return screen === 'settings' ? (
-    <SettingsScreen onBack={() => setScreen('hub')} />
-  ) : (
-    <ControlHub onOpenSettings={() => setScreen('settings')} />
-  );
+  if (screen === 'settings') {
+    return (
+      <SettingsScreen
+        onBack={() => setScreen('hub')}
+        onOpenAccount={() => setScreen('account')}
+        onOpenBinary={() => setScreen('binary')}
+        onOpenForex={() => setScreen('forex')}
+      />
+    );
+  }
+
+  if (screen === 'account') return <AccountScreen onBack={() => setScreen('settings')} />;
+  if (screen === 'binary') return <BinarySettingsScreen onBack={() => setScreen('settings')} />;
+  if (screen === 'forex') return <ForexSettingsScreen onBack={() => setScreen('settings')} />;
+
+  return <ControlHub onOpenSettings={() => setScreen('settings')} />;
 }

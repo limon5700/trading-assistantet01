@@ -1,30 +1,18 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import { useSession } from '../lib/session';
 import {
   TradingOverlay,
   isNativeOverlayAvailable,
-  type ChartAnalysis,
   type OverlayPermissionState,
   type SignalMode,
 } from '../lib/overlay';
 import { API_BASE_URL, isConfiguredServerUrl, mediaUrl } from '../lib/settings';
-import { LegalModal } from '../components/LegalModal';
 
 const EMPTY_PERMISSIONS: OverlayPermissionState = {
   overlay: false,
   notifications: false,
   running: false,
 };
-
-function signalClass(signal: ChartAnalysis['signal']): string {
-  if (signal === 'BUY') return 'signal-badge buy';
-  if (signal === 'SELL') return 'signal-badge sell';
-  return 'signal-badge no-trade';
-}
-
-function candleLabel(entry: ChartAnalysis['candle_entry']): string {
-  return entry === 'RUNNING_CANDLE' ? 'Running Candle' : 'Next Candle';
-}
 
 function initials(name: string): string {
   return (
@@ -42,7 +30,7 @@ interface ControlHubProps {
 }
 
 export function ControlHub({ onOpenSettings }: ControlHubProps) {
-  const { user, token, settings, config, voiceAlerts, setVoiceAlerts, tradeSettings } = useSession();
+  const { user, token, settings, config, voiceAlerts, tradeSettings } = useSession();
   const native = isNativeOverlayAvailable();
   const [permissions, setPermissions] = useState<OverlayPermissionState>(EMPTY_PERMISSIONS);
   const [mode, setMode] = useState<SignalMode>('BINARY');
@@ -53,13 +41,7 @@ export function ControlHub({ onOpenSettings }: ControlHubProps) {
       ? null
       : 'The floating widget and screen capture run inside the Android app. This preview shows the app UI only.',
   );
-  const [analysis, setAnalysis] = useState<ChartAnalysis | null>(null);
-  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
-  const [showPermissions, setShowPermissions] = useState(false);
-  const [showJson, setShowJson] = useState(false);
-  const [legal, setLegal] = useState<'terms' | 'about' | null>(null);
 
-  const flashTimer = useRef<number | null>(null);
   const appName = config?.app_name || settings.app_name || 'AI Trading Assistant';
   const appIcon = mediaUrl(config?.app_icon_url || settings.app_icon_url);
 
@@ -81,13 +63,6 @@ export function ControlHub({ onOpenSettings }: ControlHubProps) {
 
     void (async () => {
       try {
-        const analysisListener = await TradingOverlay.addListener('analysis', (payload) => {
-          if (cancelled) return;
-          setAnalysis(payload);
-          setMode(payload.mode);
-          setLastUpdated(new Date().toLocaleTimeString());
-          setError(null);
-        });
         const stateListener = await TradingOverlay.addListener('overlayState', (payload) => {
           if (cancelled) return;
           setPermissions((current) => ({ ...current, running: payload.running }));
@@ -97,12 +72,11 @@ export function ControlHub({ onOpenSettings }: ControlHubProps) {
           if (cancelled) setError(payload.message);
         });
         if (cancelled) {
-          void analysisListener.remove();
           void stateListener.remove();
           void errorListener.remove();
           return;
         }
-        listeners.push(analysisListener, stateListener, errorListener);
+        listeners.push(stateListener, errorListener);
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : 'Could not attach overlay listeners.');
@@ -121,7 +95,6 @@ export function ControlHub({ onOpenSettings }: ControlHubProps) {
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', onVisible);
       listeners.forEach((listener) => void listener.remove());
-      if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
     };
   }, [native, refreshPermissions]);
 
@@ -165,7 +138,7 @@ export function ControlHub({ onOpenSettings }: ControlHubProps) {
     if (permissions.running) {
       try {
         await TradingOverlay.setMode({ mode: nextMode });
-        setNotice(`${nextMode === 'BINARY' ? 'Binary' : 'Forex'} mode — tap Get signal for one live signal.`);
+        setNotice(`${nextMode === 'BINARY' ? 'Binary' : 'Forex'} mode — tap the widget for one live signal.`);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Could not switch mode.');
       }
@@ -245,38 +218,8 @@ export function ControlHub({ onOpenSettings }: ControlHubProps) {
     await startWidget(mode);
   }
 
-  async function toggleVoice() {
-    const next = !voiceAlerts;
-    setVoiceAlerts(next);
-    if (native && permissions.running) {
-      try {
-        await TradingOverlay.setVoiceEnabled({ enabled: next });
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Could not change voice alerts.');
-      }
-    }
-  }
-
-  async function handleAnalyzeNow() {
-    if (!native || !permissions.running) return;
-    setError(null);
-    try {
-      await TradingOverlay.analyzeNow();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Analysis request failed.');
-    }
-  }
-
   const displayName = user?.full_name || user?.username || 'Trader';
   const planName = user?.active_plan_name || 'Active plan';
-
-  function openSupport() {
-    if (!settings.support_contact_link) {
-      setError('Support contact is not published yet.');
-      return;
-    }
-    window.open(settings.support_contact_link, '_blank', 'noopener,noreferrer');
-  }
 
   const orbitStyle = (angle: number): CSSProperties => ({ '--angle': `${angle}deg` }) as CSSProperties;
 
@@ -308,15 +251,6 @@ export function ControlHub({ onOpenSettings }: ControlHubProps) {
       <p className="hub-user">
         Signed in as <strong>{displayName}</strong>
       </p>
-      <nav className="legal-links" aria-label="Legal pages">
-        <button type="button" className="link-btn" onClick={() => setLegal('terms')}>
-          Terms &amp; Conditions
-        </button>
-        <span aria-hidden="true">·</span>
-        <button type="button" className="link-btn" onClick={() => setLegal('about')}>
-          About Us
-        </button>
-      </nav>
 
       {notice ? <div className="alert info">{notice}</div> : null}
       {error ? (
@@ -365,7 +299,7 @@ export function ControlHub({ onOpenSettings }: ControlHubProps) {
         <button
           type="button"
           className={`hub-orbit${mode === 'FOREX' ? ' active' : ''}`}
-          style={orbitStyle(0)}
+          style={orbitStyle(30)}
           onClick={() => void handleMode('FOREX')}
           aria-label="Forex signal mode"
         >
@@ -376,207 +310,23 @@ export function ControlHub({ onOpenSettings }: ControlHubProps) {
         <button
           type="button"
           className="hub-orbit"
-          style={orbitStyle(90)}
+          style={orbitStyle(150)}
           onClick={onOpenSettings}
         >
           <span aria-hidden="true">⚙</span>
           <small>Settings</small>
         </button>
-
-        <button
-          type="button"
-          className={`hub-orbit${voiceAlerts ? ' active' : ''}`}
-          style={orbitStyle(180)}
-          onClick={() => void toggleVoice()}
-          aria-pressed={voiceAlerts}
-        >
-          <span aria-hidden="true">{voiceAlerts ? '🔊' : '🔇'}</span>
-          <small>Audio {voiceAlerts ? 'ON' : 'OFF'}</small>
-        </button>
       </section>
 
       <p className="hub-caption">
         {permissions.running
-          ? 'Analysis runs in the background; tap once for one live signal. It never repeats on its own.'
-          : 'Choose Binary or Forex, approve screen capture, then tap for a signal.'}
+          ? 'Analysis runs in the background; tap the widget once for one live signal. It never repeats on its own.'
+          : 'Choose Binary or Forex, approve screen capture, then tap the widget for a signal.'}
       </p>
-
-      <section className="card signal-card">
-        <div className="card-head">
-          <h2>Latest signal</h2>
-          <div className="signal-card-actions">
-            {analysis ? (
-              <button type="button" className="link-btn" onClick={() => setShowJson((value) => !value)}>
-                {showJson ? 'Hide JSON' : 'JSON view'}
-              </button>
-            ) : null}
-            {lastUpdated ? <span className="muted-small">{lastUpdated}</span> : null}
-          </div>
-        </div>
-
-        {analysis ? (
-          <>
-            <div className="signal-top">
-              <span className={signalClass(analysis.signal)}>{analysis.signal}</span>
-              <span className="confidence">
-                <strong>{analysis.confidence}%</strong>
-                confidence
-              </span>
-            </div>
-            <div className="signal-grid">
-              <div className="signal-cell wide">
-                <span>Mode / Asset</span>
-                <strong>
-                  {analysis.mode === 'BINARY' ? 'Binary' : 'Forex'} · {analysis.asset}
-                </strong>
-              </div>
-              <div className="signal-cell">
-                <span>Candle target</span>
-                <strong>{candleLabel(analysis.candle_entry)}</strong>
-              </div>
-              {analysis.mode === 'BINARY' ? (
-                <div className="signal-cell">
-                  <span>Duration</span>
-                  <strong>{analysis.expiry_label || `${analysis.duration_seconds}s`}</strong>
-                </div>
-              ) : (
-                <div className="signal-cell">
-                  <span>Timeframe</span>
-                  <strong>{analysis.timeframe}</strong>
-                </div>
-              )}
-              {analysis.mode === 'BINARY' ? (
-                <div className="signal-cell wide">
-                  <span>Entry</span>
-                  <strong>{analysis.entry_time}</strong>
-                </div>
-              ) : (
-                <>
-                  <div className="signal-cell">
-                    <span>Entry</span>
-                    <strong>{analysis.entry_price}</strong>
-                  </div>
-                  <div className="signal-cell">
-                    <span>Stop loss</span>
-                    <strong>{analysis.stop_loss}</strong>
-                  </div>
-                  <div className="signal-cell">
-                    <span>Take profit</span>
-                    <strong>{analysis.take_profit}</strong>
-                  </div>
-                  <div className="signal-cell wide">
-                    <span>Entry timing</span>
-                    <strong>{candleLabel(analysis.candle_entry)}</strong>
-                  </div>
-                </>
-              )}
-            </div>
-            <p className="signal-reason">{analysis.reason}</p>
-            <p className="signal-voice">
-              <span>Voice</span>
-              {analysis.voice_summary}
-            </p>
-            {showJson ? <pre className="json-view">{JSON.stringify(analysis, null, 2)}</pre> : null}
-          </>
-        ) : (
-          <p className="placeholder">
-            No signal yet. The chart is analysed in the background; tap Get signal on the widget (or
-            the bubble) for one live signal.
-          </p>
-        )}
-
-        {permissions.running ? (
-          <div className="signal-footer">
-            <button type="button" className="btn btn-block" onClick={() => void handleAnalyzeNow()}>
-              Analyze chart now
-            </button>
-            <button type="button" className="btn btn-block" onClick={() => void handleMode(mode)}>
-              Rescan in {mode === 'BINARY' ? 'Binary' : 'Forex'} mode
-            </button>
-            <button type="button" className="btn btn-block" onClick={openSupport}>
-              Contact support
-            </button>
-          </div>
-        ) : (
-          <button type="button" className="btn btn-block" onClick={openSupport}>
-            Contact support
-          </button>
-        )}
-      </section>
-
-      {showPermissions ? (
-        <section className="card">
-          <h2>Permissions</h2>
-          <p className="hint">Android needs both grants before the widget can appear and read the chart.</p>
-          <div className="permissions">
-            <div className="permission">
-              <span className={`dot${permissions.overlay ? ' ok' : ''}`} />
-              <span>Display over other apps</span>
-              <button
-                type="button"
-                className="btn btn-small"
-                onClick={() =>
-                  void TradingOverlay.requestOverlayPermission()
-                    .catch(() =>
-                      setError('Open Settings → Apps → AI Trading Assistant → Display over other apps.'),
-                    )
-                    .finally(() => void refreshPermissions())
-                }
-                disabled={!native}
-              >
-                {permissions.overlay ? 'Granted' : 'Open'}
-              </button>
-            </div>
-            <div className="permission">
-              <span className={`dot${permissions.notifications ? ' ok' : ''}`} />
-              <span>Notifications</span>
-              <button
-                type="button"
-                className="btn btn-small"
-                onClick={() =>
-                  void TradingOverlay.requestNotificationPermission()
-                    .catch(() => undefined)
-                    .finally(() => void refreshPermissions())
-                }
-                disabled={!native}
-              >
-                {permissions.notifications ? 'Granted' : 'Allow'}
-              </button>
-            </div>
-            <div className="permission">
-              <span className={`dot${permissions.running ? ' ok' : ''}`} />
-              <span>Screen capture</span>
-              <span className="permission-state">
-                {permissions.running ? 'Active' : 'Asked on start'}
-              </span>
-            </div>
-          </div>
-        </section>
-      ) : null}
-
-      <button
-        type="button"
-        className="link-btn center-hint"
-        onClick={() => setShowPermissions((open) => !open)}
-        aria-expanded={showPermissions}
-      >
-        {showPermissions ? 'Hide permissions' : 'Manage permissions'}
-      </button>
 
       <p className="footer-note">
         Signals are technical analysis only and are not financial advice. Trade at your own risk.
       </p>
-
-      <LegalModal
-        open={legal !== null}
-        title={
-          legal === 'terms'
-            ? config?.terms_title || 'Terms & Conditions'
-            : config?.about_title || 'About Us'
-        }
-        content={legal === 'terms' ? config?.terms_and_conditions || '' : config?.about_us || ''}
-        onClose={() => setLegal(null)}
-      />
     </div>
   );
 }

@@ -850,10 +850,6 @@ code {
   background: var(--red);
 }
 
-.signal-badge.no-trade {
-  background: #64748b;
-}
-
 .confidence {
   text-align: right;
   font-size: 11.5px;
@@ -1559,4 +1555,51 @@ code {
   align-items: center;
   gap: 8px;
   margin: 10px 0 6px;
+}
+
+.menu-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 8px;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.menu-item:last-child {
+  border-bottom: 0;
+  padding-bottom: 4px;
+}
+
+.menu-item .menu-label {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.menu-item small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.menu-chevron {
+  flex: 0 0 auto;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--muted);
 }

@@ -42,18 +42,6 @@
             android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/bubble_hint"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="3dp"
-            android:gravity="center"
-            android:lineSpacingExtra="1dp"
-            android:text="TAP&#10;FOR SIGNAL"
-            android:textColor="#2563EB"
-            android:textSize="9sp"
-            android:textStyle="bold" />
-
-        <TextView
             android:id="@+id/expand_button"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -181,6 +169,17 @@
             </LinearLayout>
         </LinearLayout>
 
+        <ProgressBar
+            android:id="@+id/confidence_bar"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="6dp"
+            android:layout_marginTop="8dp"
+            android:max="100"
+            android:progress="0"
+            android:progressBackgroundTint="#E2E8F0"
+            android:progressTint="#16A34A" />
+
         <TextView
             android:id="@+id/asset_text"
             android:layout_width="match_parent"
@@ -242,32 +241,6 @@
             android:textColor="#64748B"
             android:textSize="10sp"
             android:textStyle="italic" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="7dp"
-            android:text=""
-            android:textColor="#94A3B8"
-            android:textSize="8sp"
-            android:textStyle="bold" />
-
-        <ScrollView
-            android:layout_width="match_parent"
-            android:layout_height="92dp"
-            android:layout_marginTop="2dp"
-            android:background="@drawable/overlay_json"
-            android:padding="6dp">
-
-            <TextView
-                android:id="@+id/json_text"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:text=""
-                android:textColor="#1E293B"
-                android:textSize="8.5sp" />
-        </ScrollView>
 
         <TextView
             android:id="@+id/status_text"

@@ -31,6 +31,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.LinearInterpolator
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -55,7 +56,7 @@ import kotlin.math.roundToInt
  * seconds and stores the newest answer, so a tap can deliver a signal at once.
  * The loop alone never shows anything: only a tap on Get signal (or the bubble)
  * renders that one answer and speaks it. Until then the card stays empty, so a
- * placeholder can never be mistaken for a BUY, SELL or WAIT decision.
+ * placeholder can never be mistaken for a BUY or SELL decision.
  */
 class FloatingWidgetService : Service() {
 
@@ -107,7 +108,10 @@ class FloatingWidgetService : Service() {
         const val UTTERANCE_ID = "SIGNAL_UTTERANCE"
 
         /** Real model decisions. Anything else means no decision was received. */
-        private val DECISIONS = setOf("BUY", "SELL", "WAIT")
+        private val DECISIONS = setOf("BUY", "SELL")
+        /** Badge and confidence-bar colours for the two allowed directions. */
+        private val SIGNAL_BUY_COLOR = Color.rgb(0x16, 0xA3, 0x4A)
+        private val SIGNAL_SELL_COLOR = Color.rgb(0xDC, 0x26, 0x26)
         // Colour.rgb keeps these inside the Int range; a plain 0xFF... literal
         // above Int.MAX does not compile.
         private val BUBBLE_ACCENT = Color.rgb(0x25, 0x63, 0xEB)
@@ -189,10 +193,10 @@ class FloatingWidgetService : Service() {
     private var dragHandle: View? = null
     private var bubbleMode: TextView? = null
     private var bubbleSignal: TextView? = null
-    private var bubbleHint: TextView? = null
     private var signalBadge: TextView? = null
     private var modeBadge: TextView? = null
     private var confidenceText: TextView? = null
+    private var confidenceBar: ProgressBar? = null
     private var assetText: TextView? = null
     private var candleText: TextView? = null
     private var timingText: TextView? = null
@@ -200,7 +204,6 @@ class FloatingWidgetService : Service() {
     private var reasonText: TextView? = null
     private var voiceText: TextView? = null
     private var statusText: TextView? = null
-    private var jsonText: TextView? = null
     private var deliverButton: TextView? = null
     private var analyzeButton: TextView? = null
     private var expandButton: TextView? = null
@@ -238,6 +241,8 @@ class FloatingWidgetService : Service() {
     /** A delivered BUY/SELL keeps the widget in cooldown until this moment. */
     private var signalCooldownUntil = 0L
     private var lastDeliveredSignal = ""
+    /** The last BUY/SELL card, re-shown during cooldown so a tap never returns WAIT. */
+    private var lastDeliveredAnalysis: JSONObject? = null
     /** Ticks the entry countdown over the card until the candle open. */
     private var entryCountdown: Runnable? = null
     /** When the next scan must start to land on a candle open (0 = none). */
@@ -460,10 +465,10 @@ class FloatingWidgetService : Service() {
         dragHandle = view.findViewById(R.id.drag_handle)
         bubbleMode = view.findViewById(R.id.bubble_mode)
         bubbleSignal = view.findViewById(R.id.bubble_signal)
-        bubbleHint = view.findViewById(R.id.bubble_hint)
         signalBadge = view.findViewById(R.id.signal_badge)
         modeBadge = view.findViewById(R.id.mode_badge)
         confidenceText = view.findViewById(R.id.confidence_text)
+        confidenceBar = view.findViewById(R.id.confidence_bar)
         assetText = view.findViewById(R.id.asset_text)
         candleText = view.findViewById(R.id.candle_text)
         timingText = view.findViewById(R.id.timing_text)
@@ -471,7 +476,6 @@ class FloatingWidgetService : Service() {
         reasonText = view.findViewById(R.id.reason_text)
         voiceText = view.findViewById(R.id.voice_text)
         statusText = view.findViewById(R.id.status_text)
-        jsonText = view.findViewById(R.id.json_text)
         deliverButton = view.findViewById(R.id.deliver_button)
         analyzeButton = view.findViewById(R.id.analyze_button)
         expandButton = view.findViewById(R.id.expand_button)
@@ -615,22 +619,18 @@ class FloatingWidgetService : Service() {
         }
     }
 
-    private fun applySignalBadge(badge: TextView?, signal: String) {
+    private fun applySignalBadge(badge: TextView?, signal: String, confidence: Int? = null) {
         if (badge == null) return
+        val percent = confidence?.coerceIn(0, 100)
         when (signal) {
             "BUY" -> {
-                badge.text = "BUY"
+                badge.text = if (percent != null) "BUY $percent%" else "BUY"
                 badge.setBackgroundResource(R.drawable.signal_buy)
             }
 
             "SELL" -> {
-                badge.text = "SELL"
+                badge.text = if (percent != null) "SELL $percent%" else "SELL"
                 badge.setBackgroundResource(R.drawable.signal_sell)
-            }
-
-            "WAIT" -> {
-                badge.text = "WAIT"
-                badge.setBackgroundResource(R.drawable.signal_wait)
             }
 
             SCAN_STATE_BUSY -> {
@@ -652,22 +652,21 @@ class FloatingWidgetService : Service() {
     }
 
     /**
-     * Clears every value so the card shows no BUY, SELL or WAIT until a real
-     * answer has arrived from the server.
+     * Clears every value so the card shows no BUY or SELL until a real answer
+     * has arrived from the server.
      */
     private fun clearSignalCard() {
         handler.post {
             applySignalBadge(bubbleSignal, "")
             applySignalBadge(signalBadge, "")
             confidenceText?.text = ""
+            confidenceBar?.progress = 0
             assetText?.text = ""
             candleText?.text = ""
             timingText?.text = ""
             levelsText?.text = ""
             reasonText?.text = ""
             voiceText?.text = ""
-            jsonText?.text = ""
-            bubbleHint?.text = "TAP\nFOR SIGNAL"
             applySignalTheme("")
         }
     }
@@ -703,7 +702,6 @@ class FloatingWidgetService : Service() {
     private fun toneBubbleText(accent: Int) {
         val muted = if (accent == Color.WHITE) Color.WHITE else BUBBLE_MUTED
         bubbleMode?.setTextColor(accent)
-        bubbleHint?.setTextColor(accent)
         expandButton?.setTextColor(muted)
     }
 
@@ -747,6 +745,7 @@ class FloatingWidgetService : Service() {
             applySignalBadge(bubbleSignal, SCAN_STATE_BUSY)
             applySignalBadge(signalBadge, SCAN_STATE_BUSY)
             confidenceText?.text = ""
+            confidenceBar?.progress = 0
             reasonText?.text = ""
             voiceText?.text = ""
             statusText?.text = "Scanning…"
@@ -756,8 +755,8 @@ class FloatingWidgetService : Service() {
     }
 
     /**
-     * A scan that could not be completed must not look like the model's WAIT
-     * decision, so it replaces the badge and states the reason on the card.
+     * A scan that could not be completed must not look like a signal, so it
+     * replaces the badge and states the reason on the card.
      */
     private fun showScanFailure(message: String) {
         handler.post {
@@ -766,10 +765,10 @@ class FloatingWidgetService : Service() {
             applySignalBadge(bubbleSignal, SCAN_STATE_FAILED)
             applySignalBadge(signalBadge, SCAN_STATE_FAILED)
             confidenceText?.text = ""
+            confidenceBar?.progress = 0
             reasonText?.text = message
             voiceText?.text = ""
             statusText?.text = message
-            bubbleHint?.text = "TAP\nTO RETRY"
         }
     }
 
@@ -792,6 +791,9 @@ class FloatingWidgetService : Service() {
         handler.post {
             val signal = analysis.optString("signal").uppercase(Locale.US)
             val hasDecision = signal in DECISIONS
+            // The server only returns BUY or SELL; clamp anyway so the card and
+            // the progress bar can never show an impossible percentage.
+            val confidence = analysis.optInt("confidence", 0).coerceIn(0, 100)
             val resolvedMode = if (analysis.optString("mode", mode).uppercase(Locale.US) == MODE_FOREX) {
                 MODE_FOREX
             } else {
@@ -801,11 +803,15 @@ class FloatingWidgetService : Service() {
             stopScanEffect()
             stopEntryCountdown()
             applySignalTheme(signal)
-            applySignalBadge(bubbleSignal, signal)
-            applySignalBadge(signalBadge, signal)
-            bubbleHint?.text = "TAP\nFOR SIGNAL"
+            applySignalBadge(bubbleSignal, signal, if (hasDecision) confidence else null)
+            applySignalBadge(signalBadge, signal, if (hasDecision) confidence else null)
 
-            confidenceText?.text = if (hasDecision) "${analysis.optInt("confidence", 0)}%" else ""
+            confidenceText?.text = if (hasDecision) "$confidence%" else ""
+            confidenceText?.setTextColor(if (signal == "SELL") SIGNAL_SELL_COLOR else SIGNAL_BUY_COLOR)
+            confidenceBar?.progress = if (hasDecision) confidence else 0
+            confidenceBar?.progressTintList = android.content.res.ColorStateList.valueOf(
+                if (signal == "SELL") SIGNAL_SELL_COLOR else SIGNAL_BUY_COLOR,
+            )
             assetText?.text = "${if (resolvedMode == MODE_FOREX) "Forex" else "Binary"} · ${analysis.optString("asset", "—")}"
             candleText?.text = "Candle: " + when (analysis.optString("candle_entry")) {
                 "RUNNING_CANDLE" -> "Running Candle"
@@ -837,7 +843,6 @@ class FloatingWidgetService : Service() {
 
             reasonText?.text = analysis.optString("reason", "")
             voiceText?.text = analysis.optString("voice_summary", "")
-            jsonText?.text = analysis.toString(2)
             updateStatus(
                 "Delivered ${SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())} · ${analysis.optString("mode", mode)}",
             )
@@ -869,7 +874,7 @@ class FloatingWidgetService : Service() {
 
     /**
      * A failed background read stays silent; a failure of the tap the trader
-     * made is reported on the card so it can never pass for a WAIT decision.
+     * made is reported on the card so it can never pass for a trade decision.
      */
     private fun reportFailure(message: String) {
         if (deliverWhenReady || showWhenReady) {
@@ -992,39 +997,29 @@ class FloatingWidgetService : Service() {
         val remaining = signalCooldownUntil - System.currentTimeMillis()
         if (remaining <= 0L) return false
 
+        // A tap must always answer BUY or SELL, so the cooldown card repeats the
+        // last delivered direction with a cooldown note instead of a fake WAIT.
         val secondsLeft = ((remaining + 999) / 1000).toInt()
-        val signal = lastDeliveredSignal.ifBlank { "last" }
-        val analysis = JSONObject()
-            .put("mode", mode)
-            .put("signal", "WAIT")
-            .put("confidence", 0)
-            .put("asset", "Cooldown")
-            .put("candle_entry", "NEXT_CANDLE")
-            .put("setup_grade", "—")
-            .put("trend_bias", "—")
-            .put("market_type", "—")
-            .put(
-                "reason",
-                "Cooldown: the last $signal trade is still open for ${secondsLeft}s. " +
-                    "No new trade until it expires — wait for the candle to close.",
-            )
-            .put(
-                "voice_summary",
-                "Cooldown. Wait ${secondsLeft} seconds for the last trade to close before the next one.",
-            )
+        val previous = lastDeliveredAnalysis ?: return false
+        val analysis = JSONObject(previous.toString())
+        val direction = analysis.optString("signal").uppercase(Locale.US)
+        if (direction != "BUY" && direction != "SELL") return false
 
-        if (mode == MODE_FOREX) {
-            analysis
-                .put("timeframe", "—")
-                .put("entry_price", "—")
-                .put("stop_loss", "—")
-                .put("take_profit", "—")
-        } else {
-            analysis
-                .put("duration_seconds", 0)
-                .put("expiry_label", "Cooldown")
-                .put("entry_time", "After the trade closes")
-        }
+        val confidence = analysis.optInt("confidence", 0).coerceIn(0, 100)
+        analysis.put("confidence", confidence)
+        analysis.put("_entry_at", 0L)
+        analysis.put("_entry_until", 0L)
+        analysis.put(
+            "reason",
+            (
+                "Cooldown ${secondsLeft}s: the last $direction trade is still open. " +
+                    analysis.optString("reason", "")
+                ).trim().take(260),
+        )
+        analysis.put(
+            "voice_summary",
+            "$direction, $confidence percent. Cooldown, $secondsLeft seconds left on the last trade.",
+        )
 
         renderAnalysis(analysis, speak = true)
         broadcastAnalysis(analysis)
@@ -1046,6 +1041,7 @@ class FloatingWidgetService : Service() {
             entryAt + seconds * 1000L + SIGNAL_COOLDOWN_BUFFER_MS,
         )
         lastDeliveredSignal = signal
+        lastDeliveredAnalysis = JSONObject(analysis.toString())
         // The cached answer was just traded: a new tap must read the chart again.
         forgetCachedSignal()
     }
@@ -1118,21 +1114,23 @@ class FloatingWidgetService : Service() {
         return until > 0L && System.currentTimeMillis() > until
     }
 
-    /** A BUY/SELL that missed its candle open is reported as a WAIT, never shown live. */
+    /**
+     * A BUY/SELL that missed its candle open keeps its direction and drops to 0%
+     * with a stale-window note, so the card never invents a WAIT state.
+     */
     private fun markLateEntry(analysis: JSONObject): JSONObject {
         val late = JSONObject(analysis.toString())
         val signal = analysis.optString("signal").uppercase(Locale.US)
-        late.put("signal", "WAIT")
         late.put("confidence", 0)
         late.put("setup_grade", "—")
         late.put(
             "reason",
-            "Late entry: the $signal signal missed its candle open and its entry window has closed. " +
-                "No trade — tap Get signal for the fresh candle.",
+            "Stale $signal: the entry window for this candle has closed. " +
+                "Tap Get signal for the fresh candle.",
         )
         late.put(
             "voice_summary",
-            "That signal arrived too late for its candle. No trade. Scan again for the fresh candle.",
+            "$signal, zero percent. That signal missed its candle. Scan again for the fresh candle.",
         )
         late.put("_entry_at", 0L)
         late.put("_entry_until", 0L)
@@ -1197,7 +1195,7 @@ class FloatingWidgetService : Service() {
 
         // The widget itself is part of the screen, and an expanded card covers most
         // of the candles, so a tapped scan hides it for the frame; otherwise the
-        // model reads a white panel instead of the chart and answers WAIT. A
+        // model reads a white panel instead of the chart and returns a blind guess. A
         // background scan keeps the collapsed bubble visible so nothing blinks.
         val hideForFrame = deliverWhenReady || showWhenReady
         handler.post {
@@ -1221,7 +1219,7 @@ class FloatingWidgetService : Service() {
     /**
      * Grabs one live frame from MediaProjection. A frame that comes back black or
      * empty is thrown away and asked for again: sending it used to make the model
-     * answer "the screenshot is completely black" and post a fake WAIT. When a
+     * answer "the screenshot is completely black" and return a blind guess. When a
      * whole round of frames is black the mirror surface itself is stale, so the
      * virtual display is rebuilt before the next round.
      */
@@ -1523,7 +1521,7 @@ class FloatingWidgetService : Service() {
                 val analysis = JSONObject(responseText)
                 val decision = analysis.optString("signal").uppercase(Locale.US)
                 if (decision !in DECISIONS) {
-                    // A 200 without a decision is a failed scan, not a WAIT.
+                    // A 200 without a decision is a failed scan, not a signal.
                     reportFailure("The server returned no signal. Tap to retry.")
                     finishAnalysis(delivered = false)
                     return@execute
@@ -1547,7 +1545,7 @@ class FloatingWidgetService : Service() {
 
                 // Every answer warms the cache, but only the scan the trader
                 // asked for reaches the card and the voice. A call that already
-                // missed its open is a WAIT, not a late BUY.
+                // missed its open is stale, not a live BUY.
                 val speakNow = deliverWhenReady
                 val showNow = speakNow || showWhenReady
                 val late = showNow && entryIsLate(analysis)
@@ -1588,7 +1586,7 @@ class FloatingWidgetService : Service() {
         showWhenReady = false
         stopScanEffect()
         setActionsEnabled(true)
-        if (!delivered) handler.post { bubbleHint?.text = "TAP\nFOR SIGNAL" }
+        if (!delivered) updateStatus("Tap the widget for one live signal.")
     }
 
     // ---------------------------------------------------------- notification
@@ -1701,10 +1699,10 @@ class FloatingWidgetService : Service() {
         dragHandle = null
         bubbleMode = null
         bubbleSignal = null
-        bubbleHint = null
         signalBadge = null
         modeBadge = null
         confidenceText = null
+        confidenceBar = null
         assetText = null
         candleText = null
         timingText = null
@@ -1712,7 +1710,6 @@ class FloatingWidgetService : Service() {
         reasonText = null
         voiceText = null
         statusText = null
-        jsonText = null
         deliverButton = null
         analyzeButton = null
         expandButton = null
