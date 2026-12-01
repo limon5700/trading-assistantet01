@@ -137,6 +137,45 @@ class FloatingWidgetService : Service() {
             else -> Locale.US
         }
 
+        /**
+         * Points an engine at the picked language. An engine that ships several
+         * voices for one language is matched by language code, so a bn-BD pick
+         * can use an installed bn-IN voice instead of silently dropping back to
+         * English, and a missing language is reported rather than hidden.
+         */
+        fun applySpokenLanguage(engine: TextToSpeech, value: String?): Boolean {
+            val locale = localeForVoiceLanguage(value)
+            val voices = try {
+                engine.voices?.toList().orEmpty()
+            } catch (error: Exception) {
+                emptyList()
+            }
+            val match = voices.firstOrNull {
+                it.locale.language.equals(locale.language, ignoreCase = true)
+            }
+            if (match != null) {
+                try {
+                    engine.voice = match
+                    return true
+                } catch (ignored: Exception) {
+                    // Fall through to setLanguage below.
+                }
+            }
+            for (candidate in listOf(locale, Locale(locale.language))) {
+                val result = try {
+                    engine.setLanguage(candidate)
+                } catch (error: Exception) {
+                    TextToSpeech.LANG_NOT_SUPPORTED
+                }
+                if (result != TextToSpeech.LANG_MISSING_DATA &&
+                    result != TextToSpeech.LANG_NOT_SUPPORTED
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
+
         /** Real model decisions. Anything else means no decision was received. */
         private val DECISIONS = setOf("BUY", "SELL")
 
@@ -181,6 +220,30 @@ class FloatingWidgetService : Service() {
                 "es" -> "Las alertas de voz funcionan. Estoy listo para leer tu gráfico."
                 "zh" -> "语音提醒已开启。我已准备好读取您的图表。"
                 else -> "Voice alerts are working. I am ready to read your chart."
+            }
+
+        /** BUY/SELL are said as words, so no voice spells them letter by letter. */
+        private fun spokenDirection(language: String, signal: String): String {
+            val sell = signal.equals("SELL", ignoreCase = true)
+            return when (normalizeVoiceLanguage(language)) {
+                "bn" -> if (sell) "সেল" else "বাই"
+                "ur" -> if (sell) "سیل" else "بائ"
+                "hi" -> if (sell) "सेल" else "बाय"
+                "es" -> if (sell) "venta" else "compra"
+                "zh" -> if (sell) "卖出" else "买入"
+                else -> if (sell) "Sell" else "Buy"
+            }
+        }
+
+        /** Says the entry has opened, in the picked language. */
+        private fun lineEntryNow(language: String): String =
+            when (normalizeVoiceLanguage(language)) {
+                "bn" -> "এন্ট্রি এখন।"
+                "ur" -> "ابھی انٹری کریں۔"
+                "hi" -> "अभी एंट्री करें।"
+                "es" -> "Entra ahora."
+                "zh" -> "现在进场。"
+                else -> "Enter now."
             }
         /** Badge and confidence-bar colours for the two allowed directions. */
         private val SIGNAL_BUY_COLOR = Color.rgb(0x16, 0xA3, 0x4A)
@@ -331,6 +394,8 @@ class FloatingWidgetService : Service() {
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    /** Language the live engine speaks; empty when the picked one is unknown. */
+    private var appliedTtsLanguage = ""
     private var pendingSpeech: String? = null
     /** True while the last scan saw a readable chart, so only a change is spoken. */
     private var chartVisible = false
@@ -965,7 +1030,9 @@ class FloatingWidgetService : Service() {
             )
 
             if (speak) {
-                val summary = analysis.optString("voice_summary", "")
+                // The model writes its summary in English, so every other
+                // language is spoken from the structured answer instead.
+                val summary = signalSentence(voiceLanguage(), analysis)
                 // The chart line comes first, so one tap says which pair is on
                 // screen and then what the signal is.
                 speak(listOf(preface.orEmpty(), summary).filter { it.isNotBlank() }.joinToString(" "))
@@ -1014,10 +1081,69 @@ class FloatingWidgetService : Service() {
     // ----------------------------------------------------------------- voice
 
     /**
-     * Initializes Android text-to-speech on the main thread with an explicit
-     * US-English locale, falling back to the device locale. Audio attributes use
-     * the accessibility usage so the utterance plays even while the overlay is
-     * on top of a trading app.
+     * The sentence a signal is spoken with. English keeps the model's own
+     * summary, which reads best there; every other language is built here from
+     * the structured answer, because the model always writes that summary in
+     * English and mixing it into a Bangla or Urdu sentence made the voice jump
+     * between two languages on the same signal.
+     */
+    private fun signalSentence(language: String, analysis: JSONObject): String {
+        val code = normalizeVoiceLanguage(language)
+        val modelSummary = analysis.optString("voice_summary").trim()
+        if (code == VOICE_LANGUAGE_EN && modelSummary.isNotEmpty()) return modelSummary
+
+        val direction = spokenDirection(code, analysis.optString("signal"))
+        val asset = analysis.optString("asset").trim().takeUnless { it == "—" }.orEmpty()
+        val confidence = analysis.optInt("confidence", 0).coerceIn(0, 100)
+        val head = listOf(direction, asset).filter { it.isNotBlank() }.joinToString(" ")
+        val fullStop = when (code) {
+            "bn", "hi" -> "।"
+            "ur" -> "۔"
+            else -> "."
+        }
+        val confidenceLine = when (code) {
+            "bn" -> "কনফিডেন্স $confidence শতাংশ$fullStop"
+            "ur" -> "کانفیڈنس $confidence فیصد$fullStop"
+            "hi" -> "कॉन्फिडेंस $confidence प्रतिशत$fullStop"
+            "es" -> "Confianza $confidence por ciento$fullStop"
+            "zh" -> "信心 $confidence%$fullStop"
+            else -> "Confidence $confidence percent$fullStop"
+        }
+
+        val forex = analysis.optString("mode", mode).uppercase(Locale.US) == MODE_FOREX
+        val timingLine = if (forex) {
+            val entry = analysis.optString("entry_price").trim()
+            val stop = analysis.optString("stop_loss").trim()
+            val target = analysis.optString("take_profit").trim()
+            when (code) {
+                "bn" -> "এন্ট্রি $entry, স্টপ লস $stop, টেক প্রফিট $target$fullStop"
+                "ur" -> "انٹری $entry، اسٹاپ لاس $stop، ٹیک پرافٹ $target$fullStop"
+                "hi" -> "एंट्री $entry, स्टॉप लॉस $stop, टेक प्रॉफिट $target$fullStop"
+                "es" -> "Entrada $entry, stop loss $stop, objetivo $target$fullStop"
+                "zh" -> "入场 $entry，止损 $stop，止盈 $target$fullStop"
+                else -> "Entry $entry, stop loss $stop, take profit $target$fullStop"
+            }
+        } else {
+            val expiry = analysis.optString("expiry_label").ifBlank {
+                "${analysis.optInt("duration_seconds", 60)}s"
+            }
+            when (code) {
+                "bn" -> "এক্সপায়ারি $expiry$fullStop"
+                "ur" -> "میعاد $expiry$fullStop"
+                "hi" -> "एक्सपायरी $expiry$fullStop"
+                "es" -> "Vence en $expiry$fullStop"
+                "zh" -> "到期 $expiry$fullStop"
+                else -> "Expiry $expiry$fullStop"
+            }
+        }
+        return listOf("$head$fullStop", confidenceLine, timingLine).joinToString(" ")
+    }
+
+    /**
+     * Initializes Android text-to-speech on the main thread in the language
+     * picked in Settings → Audio settings. Audio attributes use the
+     * accessibility usage so the utterance plays even while the overlay is on
+     * top of a trading app.
      */
     private fun initTts() {
         if (tts != null) return
@@ -1029,13 +1155,13 @@ class FloatingWidgetService : Service() {
                     return@post
                 }
                 val engine = tts ?: return@post
-                val language = try {
-                    engine.setLanguage(localeForVoiceLanguage(voiceLanguage()))
-                } catch (error: Exception) {
-                    TextToSpeech.LANG_NOT_SUPPORTED
-                }
-                if (language == TextToSpeech.LANG_MISSING_DATA || language == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    engine.setLanguage(Locale.getDefault())
+                val language = voiceLanguage()
+                if (applySpokenLanguage(engine, language)) {
+                    appliedTtsLanguage = language
+                } else {
+                    // Say it in the log instead of quietly reading a Bangla
+                    // sentence with an English voice.
+                    Log.w(TAG, "No installed $language voice; install its text-to-speech data")
                 }
                 engine.setSpeechRate(1.0f)
                 engine.setPitch(1.0f)
@@ -1069,6 +1195,12 @@ class FloatingWidgetService : Service() {
             pendingSpeech = message
             return
         }
+        // The language can change while the widget runs, so the engine is
+        // re-pointed here and not only when the setting is saved.
+        val language = voiceLanguage()
+        if (appliedTtsLanguage != language && applySpokenLanguage(engine, language)) {
+            appliedTtsLanguage = language
+        }
         try {
             engine.speak(message, TextToSpeech.QUEUE_FLUSH, null, UTTERANCE_ID)
         } catch (error: Exception) {
@@ -1092,13 +1224,11 @@ class FloatingWidgetService : Service() {
             .apply()
         val engine = tts ?: return
         if (!ttsReady) return
-        try {
-            val result = engine.setLanguage(localeForVoiceLanguage(language))
-            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-                engine.setLanguage(Locale.getDefault())
-            }
-        } catch (error: Exception) {
-            Log.w(TAG, "Could not switch the voice language", error)
+        if (applySpokenLanguage(engine, language)) {
+            appliedTtsLanguage = language
+        } else {
+            appliedTtsLanguage = ""
+            Log.w(TAG, "No installed $language voice; install its text-to-speech data")
         }
     }
 
@@ -1343,7 +1473,7 @@ class FloatingWidgetService : Service() {
                     now < expiryAt -> {
                         if (!entered) {
                             entered = true
-                            speak("Enter now.")
+                            speak(lineEntryNow(voiceLanguage()))
                         }
                         val left = ((expiryAt - now + 999) / 1000).toInt().coerceAtLeast(1)
                         updateBubbleTimer("$signal · EXPIRY", formatClock(left))

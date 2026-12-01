@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useSession } from '../lib/session';
 import { TradingOverlay, isNativeOverlayAvailable } from '../lib/overlay';
 import { APP_VERSION } from '../lib/settings';
-import { voiceOption } from '../lib/voice';
+import { speakWithLanguage, voiceOption } from '../lib/voice';
 import { LegalModal } from '../components/LegalModal';
 
 interface SettingsScreenProps {
@@ -50,11 +50,7 @@ export function SettingsScreen({
       if (isNativeOverlayAvailable()) {
         await TradingOverlay.testVoice({ text: option.sample });
         setSavedFlash(`Test sentence sent to Android text-to-speech in ${option.label}.`);
-      } else if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        const utterance = new SpeechSynthesisUtterance(option.sample);
-        utterance.lang = option.locale;
-        window.speechSynthesis.cancel();
-        window.speechSynthesis.speak(utterance);
+      } else if (speakWithLanguage(option.sample, option)) {
         setSavedFlash(`Test sentence sent to the browser voice engine in ${option.label}.`);
       } else {
         setError('This device has no text-to-speech engine available.');

@@ -21,7 +21,6 @@ import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
-import java.util.Locale
 
 /**
  * JS bridge for the floating trading overlay.
@@ -417,33 +416,10 @@ class OverlayPlugin : Plugin() {
                     android.util.Log.w(TAG, "Test text-to-speech init failed with status $status")
                     return@TextToSpeech
                 }
-                val engine = testTts
-                val applied = try {
-                    engine?.setLanguage(FloatingWidgetService.localeForVoiceLanguage(language))
-                        ?: TextToSpeech.LANG_NOT_SUPPORTED
-                } catch (error: Exception) {
-                    TextToSpeech.LANG_NOT_SUPPORTED
-                }
-                if (applied == TextToSpeech.LANG_MISSING_DATA ||
-                    applied == TextToSpeech.LANG_NOT_SUPPORTED
-                ) {
-                    engine?.setLanguage(Locale.getDefault())
-                }
-                try {
-                    engine?.setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build(),
-                    )
-                } catch (ignored: Exception) {
-                    // Some engines ignore audio attributes.
-                }
                 testTtsReady = true
-                pendingTestText?.let { queued ->
-                    pendingTestText = null
-                    engine?.speak(queued, TextToSpeech.QUEUE_FLUSH, null, "VOICE_TEST")
-                }
+                val queued = pendingTestText
+                pendingTestText = null
+                if (queued != null) playTestVoice(queued)
             }
             call.resolve()
             return
@@ -455,8 +431,34 @@ class OverlayPlugin : Plugin() {
             return
         }
 
-        testTts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "VOICE_TEST")
+        playTestVoice(text)
         call.resolve()
+    }
+
+    /**
+     * Speaks the test sentence in the language the user just picked, not the one
+     * the engine was created with, so changing the language is heard at once.
+     */
+    private fun playTestVoice(text: String) {
+        val engine = testTts ?: return
+        val language = FloatingWidgetService.normalizeVoiceLanguage(
+            context.getSharedPreferences(FloatingWidgetService.PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(FloatingWidgetService.KEY_VOICE_LANGUAGE, FloatingWidgetService.VOICE_LANGUAGE_EN),
+        )
+        if (!FloatingWidgetService.applySpokenLanguage(engine, language)) {
+            android.util.Log.w(TAG, "No installed $language voice; install its text-to-speech data")
+        }
+        try {
+            engine.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build(),
+            )
+        } catch (ignored: Exception) {
+            // Some engines ignore audio attributes.
+        }
+        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "VOICE_TEST")
     }
 
     @PluginMethod

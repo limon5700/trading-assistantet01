@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSession } from '../lib/session';
 import { TradingOverlay, isNativeOverlayAvailable } from '../lib/overlay';
-import { VOICE_LANGUAGES, voiceOption, type VoiceLanguage } from '../lib/voice';
+import { speakWithLanguage, VOICE_LANGUAGES, voiceOption, type VoiceLanguage } from '../lib/voice';
 
 interface AudioSettingsScreenProps {
   onBack: () => void;
@@ -35,11 +35,7 @@ export function AudioSettingsScreen({ onBack }: AudioSettingsScreenProps) {
         await TradingOverlay.setVoiceLanguage({ language: code });
         await TradingOverlay.testVoice({ text: option.sample });
         setFlash(`Voice output is now ${option.label}.`);
-      } else if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        const utterance = new SpeechSynthesisUtterance(option.sample);
-        utterance.lang = option.locale;
-        window.speechSynthesis.cancel();
-        window.speechSynthesis.speak(utterance);
+      } else if (speakWithLanguage(option.sample, option)) {
         setFlash(`Voice output is now ${option.label}.`);
       } else {
         setFlash(`${option.label} saved. This build has no text-to-speech engine.`);
@@ -111,7 +107,8 @@ export function AudioSettingsScreen({ onBack }: AudioSettingsScreenProps) {
       </section>
 
       <p className="footer-note">
-        The spoken language is independent of the signal text, which stays in English.
+        The spoken language is independent of the signal text, which stays in English. If a
+        language stays silent, install its voice data in Android Settings → Text-to-speech output.
       </p>
     </div>
   );

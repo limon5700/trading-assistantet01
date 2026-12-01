@@ -69,3 +69,24 @@ export function normalizeVoiceLanguage(value: string | null | undefined): VoiceL
 export function voiceOption(code: VoiceLanguage): VoiceLanguageOption {
   return VOICE_LANGUAGES.find((option) => option.code === code) ?? VOICE_LANGUAGES[1];
 }
+
+/**
+ * Speaks `text` in the picked language and pairs it with an installed voice for
+ * that language when the browser exposes one, because a bare `lang` lets some
+ * engines read the sentence with the default English voice.
+ */
+export function speakWithLanguage(text: string, option: VoiceLanguageOption): boolean {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
+  const synth = window.speechSynthesis;
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = option.locale;
+  const voices = synth.getVoices();
+  const target = option.locale.toLowerCase();
+  const voice =
+    voices.find((item) => item.lang.replace('_', '-').toLowerCase() === target) ??
+    voices.find((item) => item.lang.replace('_', '-').toLowerCase().startsWith(option.code));
+  if (voice) utterance.voice = voice;
+  synth.cancel();
+  synth.speak(utterance);
+  return true;
+}
