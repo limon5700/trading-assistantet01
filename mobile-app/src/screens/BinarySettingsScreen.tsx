@@ -17,17 +17,13 @@ function durationLabel(seconds: number): string {
 export function BinarySettingsScreen({ onBack }: BinarySettingsScreenProps) {
   const { tradeSettings, saveTradeSettings } = useSession();
 
-  const [confidence, setConfidence] = useState(tradeSettings.binary_min_confidence);
   const [duration, setDuration] = useState(tradeSettings.binary_duration_seconds);
-  const [strategy, setStrategy] = useState(tradeSettings.binary_strategy);
   const [saving, setSaving] = useState(false);
   const [savedFlash, setSavedFlash] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setConfidence(tradeSettings.binary_min_confidence);
     setDuration(tradeSettings.binary_duration_seconds);
-    setStrategy(tradeSettings.binary_strategy);
   }, [tradeSettings]);
 
   useEffect(() => {
@@ -36,33 +32,26 @@ export function BinarySettingsScreen({ onBack }: BinarySettingsScreenProps) {
     return () => window.clearTimeout(timer);
   }, [savedFlash]);
 
-  const dirty =
-    confidence !== tradeSettings.binary_min_confidence ||
-    duration !== tradeSettings.binary_duration_seconds ||
-    strategy !== tradeSettings.binary_strategy;
+  const dirty = duration !== tradeSettings.binary_duration_seconds;
 
   async function save() {
     if (saving) return;
     setSaving(true);
     setError(null);
     try {
-      await saveTradeSettings({
-        binary_min_confidence: confidence,
-        binary_duration_seconds: duration,
-        binary_strategy: strategy,
-      });
+      await saveTradeSettings({ binary_duration_seconds: duration });
       // Push the new values straight into the floating widget as well.
       if (isNativeOverlayAvailable()) {
         await TradingOverlay.setTradeSettings({
-          binaryMinConfidence: confidence,
+          binaryMinConfidence: tradeSettings.binary_min_confidence,
           binaryDurationSeconds: duration,
-          binaryStrategy: strategy,
+          binaryStrategy: tradeSettings.binary_strategy,
           forexMinConfidence: tradeSettings.forex_min_confidence,
           forexTimeframe: tradeSettings.forex_timeframe,
           forexStrategy: tradeSettings.forex_strategy,
         }).catch(() => undefined);
       }
-      setSavedFlash('Binary settings saved. The AI now uses them on every scan.');
+      setSavedFlash('Binary duration saved. The AI now uses it on every scan.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save your binary settings.');
     } finally {
@@ -93,24 +82,6 @@ export function BinarySettingsScreen({ onBack }: BinarySettingsScreenProps) {
 
       <section className="card">
         <div className="range-field">
-          <div className="range-head">
-            <label htmlFor="binary-confidence">Minimum confidence</label>
-            <strong>{confidence}%</strong>
-          </div>
-          <input
-            id="binary-confidence"
-            className="range"
-            type="range"
-            min={50}
-            max={95}
-            step={1}
-            value={confidence}
-            onChange={(event) => setConfidence(Number(event.target.value))}
-          />
-          <p className="micro-hint">Below this confidence the signal is still BUY/SELL, but with a lower confidence number.</p>
-        </div>
-
-        <div className="range-field">
           <span className="range-head">
             <span>Preferred duration</span>
             <strong>{durationLabel(duration)}</strong>
@@ -127,22 +98,7 @@ export function BinarySettingsScreen({ onBack }: BinarySettingsScreenProps) {
               </button>
             ))}
           </div>
-        </div>
-
-        <div className="field">
-          <label className="field-label" htmlFor="binary-strategy">
-            My binary strategy
-          </label>
-          <textarea
-            id="binary-strategy"
-            className="input textarea"
-            rows={4}
-            maxLength={4000}
-            placeholder="e.g. Only trade the London/NY overlap. Skip signals against the 5M trend. Prefer bullish engulfing at support."
-            value={strategy}
-            onChange={(event) => setStrategy(event.target.value)}
-          />
-          <p className="micro-hint">Your notes are sent to the AI with every binary scan.</p>
+          <p className="micro-hint">The widget counts this duration down from entry to expiry.</p>
         </div>
 
         <button

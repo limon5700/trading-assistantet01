@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Collapsed widget: a full-bleed tile, not a circle, so the logo covers it. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="oval">
-    <solid android:color="#FFFFFF" />
+    android:shape="rectangle">
+    <solid android:color="#04170A" />
+    <corners android:radius="26dp" />
     <stroke
         android:width="2dp"
-        android:color="#DBEAFE" />
+        android:color="#22C55E" />
     <padding
         android:left="4dp"
         android:top="4dp"

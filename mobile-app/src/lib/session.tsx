@@ -20,9 +20,11 @@ import {
   type SignupInput,
   type TradeSettings,
 } from './api';
+import { DEFAULT_VOICE_LANGUAGE, normalizeVoiceLanguage, type VoiceLanguage } from './voice';
 
 const TOKEN_KEY = 'ai_trading_user_token';
 const VOICE_KEY = 'ai_trading_voice_enabled';
+const VOICE_LANGUAGE_KEY = 'ai_trading_voice_language';
 const TRADE_KEY = 'ai_trading_trade_settings';
 
 export const DEFAULT_TRADE_SETTINGS: TradeSettings = {
@@ -39,6 +41,15 @@ function readVoicePreference(): boolean {
     return window.localStorage.getItem(VOICE_KEY) !== 'off';
   } catch {
     return true;
+  }
+}
+
+/** Spoken-output language, read before the first render so nothing starts in English. */
+function readVoiceLanguage(): VoiceLanguage {
+  try {
+    return normalizeVoiceLanguage(window.localStorage.getItem(VOICE_LANGUAGE_KEY));
+  } catch {
+    return DEFAULT_VOICE_LANGUAGE;
   }
 }
 
@@ -88,6 +99,8 @@ interface SessionValue {
   tradeSettings: TradeSettings;
   voiceAlerts: boolean;
   setVoiceAlerts: (enabled: boolean) => void;
+  voiceLanguage: VoiceLanguage;
+  setVoiceLanguage: (language: VoiceLanguage) => void;
   saveTradeSettings: (patch: Partial<TradeSettings>) => Promise<TradeSettings>;
   login: (identifier: string, password: string) => Promise<void>;
   signup: (input: SignupInput) => Promise<void>;
@@ -110,6 +123,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const [tradeSettings, setTradeSettings] = useState<TradeSettings>(() => readCachedTradeSettings());
   const [voiceAlerts, setVoiceAlertsState] = useState<boolean>(() => readVoicePreference());
+  const [voiceLanguage, setVoiceLanguageState] = useState<VoiceLanguage>(() => readVoiceLanguage());
 
   const applySession = useCallback((payload: { user: AuthUser; plans: Plan[]; settings: AppSettings }) => {
     setUser(payload.user);
@@ -262,6 +276,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const setVoiceLanguage = useCallback((language: VoiceLanguage) => {
+    const next = normalizeVoiceLanguage(language);
+    setVoiceLanguageState(next);
+    try {
+      window.localStorage.setItem(VOICE_LANGUAGE_KEY, next);
+    } catch {
+      // Storage can be unavailable in private browsing.
+    }
+  }, []);
+
   const saveTradeSettings = useCallback(
     async (patch: Partial<TradeSettings>) => {
       if (!token) throw new ApiError('Please sign in again', 401);
@@ -289,6 +313,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       tradeSettings,
       voiceAlerts,
       setVoiceAlerts,
+      voiceLanguage,
+      setVoiceLanguage,
       saveTradeSettings,
       login,
       signup,
@@ -307,6 +333,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       tradeSettings,
       voiceAlerts,
       setVoiceAlerts,
+      voiceLanguage,
+      setVoiceLanguage,
       saveTradeSettings,
       login,
       signup,

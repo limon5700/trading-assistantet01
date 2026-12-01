@@ -51,6 +51,8 @@ export interface TradingOverlayPlugin {
   setMode(options: { mode: SignalMode }): Promise<{ mode: SignalMode }>;
   /** Turns spoken signals on/off without restarting the widget. */
   setVoiceEnabled(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
+  /** Changes the language the widget speaks (bn, en, ur, hi, es, zh). */
+  setVoiceLanguage(options: { language: string }): Promise<{ language: string }>;
   /**
    * Mirrors the saved per-mode trade preferences into the widget so every
    * background scan sends the same min_confidence, duration/timeframe and

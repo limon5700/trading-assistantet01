@@ -23,6 +23,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.util.Base64
 import android.util.Log
@@ -74,6 +75,7 @@ class FloatingWidgetService : Service() {
         const val ACTION_SET_VOICE = "com.aitrading.assistant.action.SET_VOICE"
         const val ACTION_SET_TRADE_SETTINGS = "com.aitrading.assistant.action.SET_TRADE_SETTINGS"
         const val ACTION_UPDATE_SERVER = "com.aitrading.assistant.action.UPDATE_SERVER"
+        const val ACTION_SET_VOICE_LANGUAGE = "com.aitrading.assistant.action.SET_VOICE_LANGUAGE"
 
         const val ACTION_ANALYSIS = "com.aitrading.assistant.event.ANALYSIS"
         const val ACTION_STATE = "com.aitrading.assistant.event.STATE"
@@ -85,6 +87,7 @@ class FloatingWidgetService : Service() {
         const val EXTRA_USER_TOKEN = "user_token"
         const val EXTRA_MODE = "signal_mode"
         const val EXTRA_VOICE_ENABLED = "voice_enabled"
+        const val EXTRA_VOICE_LANGUAGE = "voice_language"
         const val EXTRA_ANALYSIS = "analysis"
         const val EXTRA_RUNNING = "running"
         const val EXTRA_MESSAGE = "message"
@@ -94,6 +97,7 @@ class FloatingWidgetService : Service() {
         const val KEY_USER_TOKEN = "user_token"
         const val KEY_MODE = "signal_mode"
         const val KEY_VOICE = "voice_enabled"
+        const val KEY_VOICE_LANGUAGE = "voice_language"
 
         // The trader's saved per-mode preferences. They are mirrored into the
         // analysis request so a background scan applies the same threshold,
@@ -110,15 +114,82 @@ class FloatingWidgetService : Service() {
 
         const val UTTERANCE_ID = "SIGNAL_UTTERANCE"
 
+        /** A single tap waits this long so a second tap can open the card. */
+        private const val DOUBLE_TAP_MS = 320L
+        private const val SINGLE_TAP_DELAY_MS = 260L
+
+        const val VOICE_LANGUAGE_EN = "en"
+        private val VOICE_LANGUAGE_CODES = setOf("bn", "en", "ur", "hi", "es", "zh")
+
+        /** Clamps the stored language code to one the widget can speak. */
+        fun normalizeVoiceLanguage(value: String?): String {
+            val code = value?.trim()?.lowercase(Locale.US).orEmpty()
+            return if (code in VOICE_LANGUAGE_CODES) code else VOICE_LANGUAGE_EN
+        }
+
+        /** Android TTS locale for each spoken-output language. */
+        fun localeForVoiceLanguage(value: String?): Locale = when (normalizeVoiceLanguage(value)) {
+            "bn" -> Locale("bn", "BD")
+            "ur" -> Locale("ur", "PK")
+            "hi" -> Locale("hi", "IN")
+            "es" -> Locale("es", "ES")
+            "zh" -> Locale.CHINA
+            else -> Locale.US
+        }
+
         /** Real model decisions. Anything else means no decision was received. */
         private val DECISIONS = setOf("BUY", "SELL")
+
+        // The activity lines are spoken in the language picked in Settings →
+        // Audio settings. They never replace a signal sentence, they are only
+        // what the widget says about what it can see on screen.
+        private fun lineNoChart(language: String): String = when (normalizeVoiceLanguage(language)) {
+            "bn" -> "আমি এখন কোনো ট্রেডিং চার্ট দেখতে পাচ্ছি না। চার্ট খুললে আমাকে জানান।"
+            "ur" -> "مجھے ابھی کوئی ٹریڈنگ چارٹ نظر نہیں آ رہا۔ چارٹ کھول لیں تو مجھے بتائیں۔"
+            "hi" -> "मुझे अभी कोई ट्रेडिंग चार्ट नहीं दिख रहा। चार्ट खोलें तो मुझे बताएं।"
+            "es" -> "Ahora mismo no veo ningún gráfico de trading. Abre un gráfico y avísame."
+            "zh" -> "我现在看不到交易图表。打开图表后告诉我。"
+            else -> "I can't see a trading chart right now. Open a chart and I will read it."
+        }
+
+        private fun lineChartSeen(language: String, asset: String): String =
+            when (normalizeVoiceLanguage(language)) {
+                "bn" -> "আমি এখন $asset চার্ট দেখতে পাচ্ছি।"
+                "ur" -> "مجھے ابھی $asset کا چارٹ نظر آ رہا ہے۔"
+                "hi" -> "मुझे अभी $asset का चार्ट दिख रहा है।"
+                "es" -> "Ahora veo el gráfico de $asset."
+                "zh" -> "我现在能看到 $asset 的图表。"
+                else -> "I can see the $asset chart now."
+            }
+
+        private fun lineOpenChart(language: String): String =
+            when (normalizeVoiceLanguage(language)) {
+                "bn" -> "আগে একটি ট্রেডিং চার্ট খুলুন, তারপর আবার চাপ দিন।"
+                "ur" -> "پہلے ٹریڈنگ چارٹ کھولیں، پھر دوبارہ دبائیں۔"
+                "hi" -> "पहले ट्रेडिंग चार्ट खोलें, फिर दोबारा दबाएं।"
+                "es" -> "Abre un gráfico de trading primero y vuelve a intentarlo."
+                "zh" -> "请先打开交易图表，然后再点一次。"
+                else -> "Please open a trading chart first, then tap again."
+            }
+
+        /** Sample sentence spoken when the language is changed or tested. */
+        fun voiceTestLine(language: String?): String =
+            when (normalizeVoiceLanguage(language)) {
+                "bn" -> "ভয়েস অ্যালার্ট চালু আছে। আমি এখন আপনার চার্ট পড়তে প্রস্তুত।"
+                "ur" -> "وائس الرٹ چالو ہے۔ میں آپ کا چارٹ پڑھنے کے لیے تیار ہوں۔"
+                "hi" -> "वॉइस अलर्ट चालू है। मैं आपका चार्ट पढ़ने के लिए तैयार हूं।"
+                "es" -> "Las alertas de voz funcionan. Estoy listo para leer tu gráfico."
+                "zh" -> "语音提醒已开启。我已准备好读取您的图表。"
+                else -> "Voice alerts are working. I am ready to read your chart."
+            }
         /** Badge and confidence-bar colours for the two allowed directions. */
         private val SIGNAL_BUY_COLOR = Color.rgb(0x16, 0xA3, 0x4A)
         private val SIGNAL_SELL_COLOR = Color.rgb(0xDC, 0x26, 0x26)
         // Colour.rgb keeps these inside the Int range; a plain 0xFF... literal
-        // above Int.MAX does not compile.
-        private val BUBBLE_ACCENT = Color.rgb(0x25, 0x63, 0xEB)
-        private val BUBBLE_MUTED = Color.rgb(0x64, 0x74, 0x8B)
+        // above Int.MAX does not compile. The collapsed widget is a dark tile,
+        // so the neutral labels are light green instead of blue.
+        private val BUBBLE_ACCENT = Color.rgb(0x86, 0xEF, 0xAC)
+        private val BUBBLE_MUTED = Color.rgb(0xA7, 0xF3, 0xD0)
         private const val SCAN_SWEEP_MS = 1100L
         private const val SCAN_STATE_BUSY = "SCANNING"
         private const val SCAN_STATE_FAILED = "ERROR"
@@ -261,6 +332,12 @@ class FloatingWidgetService : Service() {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var pendingSpeech: String? = null
+    /** True while the last scan saw a readable chart, so only a change is spoken. */
+    private var chartVisible = false
+    private var announcedAsset = ""
+    /** Holds the first tap briefly so a second tap can open the full card. */
+    private var lastBubbleTapAt = 0L
+    private val singleTapAction = Runnable { deliverSignal() }
 
     /**
      * Silent background analysis loop that keeps the cache warm. A signal names
@@ -360,6 +437,12 @@ class FloatingWidgetService : Service() {
                 intent.getStringExtra(EXTRA_USER_TOKEN)?.let { userToken = it }
             }
 
+            ACTION_SET_VOICE_LANGUAGE -> {
+                val language = normalizeVoiceLanguage(intent.getStringExtra(EXTRA_VOICE_LANGUAGE))
+                applyVoiceLanguage(language)
+                speak(voiceTestLine(language))
+            }
+
             else -> {
                 if (!isRunning) stopSelf()
             }
@@ -418,6 +501,8 @@ class FloatingWidgetService : Service() {
             broadcastState(true)
             applyModeBadge()
             updateStatus("${modeLabel()} mode · tap the bubble for one live signal")
+            // The widget speaks the moment it is switched on, before any scan.
+            announceStartState()
             // Warm the cache immediately so the first tap is already instant.
             startBackgroundAnalysis(900L)
         } catch (error: Exception) {
@@ -515,7 +600,7 @@ class FloatingWidgetService : Service() {
         }
 
         attachDragHandler(dragHandle, params, null)
-        attachDragHandler(bubbleView, params) { deliverSignal() }
+        attachDragHandler(bubbleView, params) { onBubbleTap() }
         attachActions(view)
         applyModeBadge()
         clearSignalCard()
@@ -583,6 +668,22 @@ class FloatingWidgetService : Service() {
                 else -> false
             }
         }
+    }
+
+    /**
+     * One tap asks for a signal, two taps open the full card. The first tap is
+     * held for a moment so the second one can cancel it.
+     */
+    private fun onBubbleTap() {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastBubbleTapAt <= DOUBLE_TAP_MS && lastBubbleTapAt > 0L) {
+            handler.removeCallbacks(singleTapAction)
+            lastBubbleTapAt = 0L
+            setExpanded(true)
+            return
+        }
+        lastBubbleTapAt = now
+        handler.postDelayed(singleTapAction, SINGLE_TAP_DELAY_MS)
     }
 
     private fun attachActions(view: View) {
@@ -802,7 +903,7 @@ class FloatingWidgetService : Service() {
     }
 
     /** Renders the full structured card. Speaks only when `speak` is true. */
-    private fun renderAnalysis(analysis: JSONObject, speak: Boolean) {
+    private fun renderAnalysis(analysis: JSONObject, speak: Boolean, preface: String? = null) {
         handler.post {
             val signal = analysis.optString("signal").uppercase(Locale.US)
             val hasDecision = signal in DECISIONS
@@ -864,7 +965,10 @@ class FloatingWidgetService : Service() {
             )
 
             if (speak) {
-                speak(analysis.optString("voice_summary", ""))
+                val summary = analysis.optString("voice_summary", "")
+                // The chart line comes first, so one tap says which pair is on
+                // screen and then what the signal is.
+                speak(listOf(preface.orEmpty(), summary).filter { it.isNotBlank() }.joinToString(" "))
             }
         }
     }
@@ -892,10 +996,16 @@ class FloatingWidgetService : Service() {
      * A failed background read stays silent; a failure of the tap the trader
      * made is reported on the card so it can never pass for a trade decision.
      */
-    private fun reportFailure(message: String) {
+    private fun reportFailure(message: String, noChart: Boolean = false) {
+        if (noChart) {
+            chartVisible = false
+            announcedAsset = ""
+        }
         if (deliverWhenReady || showWhenReady) {
             broadcastError(message)
             showScanFailure(message)
+            // A tap that found no chart is told what to do, in the picked language.
+            if (noChart) speak(lineOpenChart(voiceLanguage()))
         } else {
             Log.w(TAG, "Background scan skipped: $message")
         }
@@ -920,7 +1030,7 @@ class FloatingWidgetService : Service() {
                 }
                 val engine = tts ?: return@post
                 val language = try {
-                    engine.setLanguage(Locale.US)
+                    engine.setLanguage(localeForVoiceLanguage(voiceLanguage()))
                 } catch (error: Exception) {
                     TextToSpeech.LANG_NOT_SUPPORTED
                 }
@@ -966,6 +1076,54 @@ class FloatingWidgetService : Service() {
             ttsReady = false
             pendingSpeech = message
         }
+    }
+
+    /** The language picked in Settings → Audio settings. */
+    private fun voiceLanguage(): String = normalizeVoiceLanguage(
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_VOICE_LANGUAGE, VOICE_LANGUAGE_EN),
+    )
+
+    /** Persists the spoken-output language and re-points the live engine at it. */
+    private fun applyVoiceLanguage(language: String) {
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_VOICE_LANGUAGE, language)
+            .apply()
+        val engine = tts ?: return
+        if (!ttsReady) return
+        try {
+            val result = engine.setLanguage(localeForVoiceLanguage(language))
+            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                engine.setLanguage(Locale.getDefault())
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not switch the voice language", error)
+        }
+    }
+
+    /**
+     * Says what the widget can see the moment it starts: until a scan finds a
+     * chart, it has no chart to read.
+     */
+    private fun announceStartState() {
+        chartVisible = false
+        announcedAsset = ""
+        speak(lineNoChart(voiceLanguage()))
+    }
+
+    /**
+     * Announcing a chart is separate from announcing a signal: it fires when a
+     * chart first appears or when the trader switches to another pair.
+     */
+    private fun chartAnnouncement(analysis: JSONObject): String? {
+        val asset = analysis.optString("asset").trim()
+        if (asset.isEmpty() || asset == "—") return null
+        val changed = !chartVisible || !asset.equals(announcedAsset, ignoreCase = true)
+        chartVisible = true
+        if (!changed) return null
+        announcedAsset = asset
+        return lineChartSeen(voiceLanguage(), asset)
     }
 
     // ------------------------------------------------------------- analysis
@@ -1362,7 +1520,7 @@ class FloatingWidgetService : Service() {
     private fun liveCaptureFailed(message: String) {
         liveFrames.clear()
         showOverlayAfterCapture()
-        reportFailure(message)
+        reportFailure(message, noChart = true)
         finishAnalysis(delivered = false)
     }
 
@@ -1590,7 +1748,7 @@ class FloatingWidgetService : Service() {
                 val decision = analysis.optString("signal").uppercase(Locale.US)
                 if (decision !in DECISIONS) {
                     // A 200 without a decision is a failed scan, not a signal.
-                    reportFailure("The server returned no signal. Tap to retry.")
+                    reportFailure("The server returned no signal. Tap to retry.", noChart = true)
                     finishAnalysis(delivered = false)
                     return@execute
                 }
@@ -1599,6 +1757,8 @@ class FloatingWidgetService : Service() {
                 // entry becomes an absolute time before the answer is cached.
                 stampEntryWindow(analysis)
                 scheduleCandleAlignedScan(analysis)
+                // Says which pair is on screen, once per chart, before the card.
+                val chartLine = chartAnnouncement(analysis)
 
                 val serverTimings = analysis.optJSONObject("timings")
                 val geminiMs = serverTimings?.optLong("gemini_ms", 0L) ?: 0L
@@ -1624,7 +1784,7 @@ class FloatingWidgetService : Service() {
                 }
                 val display = if (late) markLateEntry(analysis) else analysis
                 if (showNow) {
-                    renderAnalysis(display, speak = speakNow)
+                    renderAnalysis(display, speak = speakNow, preface = chartLine)
                     broadcastAnalysis(display)
                     if (!late) noteDeliveredSignal(display)
                     if (totalMs > 0L) {
@@ -1633,6 +1793,10 @@ class FloatingWidgetService : Service() {
                                 "scan ${formatSeconds(totalMs)}s · model ${formatSeconds(geminiMs)}s",
                         )
                     }
+                } else if (chartLine != null) {
+                    // The widget runs behind the chart without a tap yet still
+                    // reports the new pair as soon as the chart appears.
+                    speak(chartLine)
                 }
                 finishAnalysis(delivered = showNow)
             } catch (error: Exception) {

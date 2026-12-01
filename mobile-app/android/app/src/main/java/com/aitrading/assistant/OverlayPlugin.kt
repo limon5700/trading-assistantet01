@@ -335,6 +335,24 @@ class OverlayPlugin : Plugin() {
         call.resolve(JSObject().put("enabled", enabled))
     }
 
+    /** Changes the language the widget speaks, without restarting it. */
+    @PluginMethod
+    fun setVoiceLanguage(call: PluginCall) {
+        val language = FloatingWidgetService.normalizeVoiceLanguage(call.getString("language"))
+        context.getSharedPreferences(FloatingWidgetService.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(FloatingWidgetService.KEY_VOICE_LANGUAGE, language)
+            .apply()
+        if (FloatingWidgetService.isRunning) {
+            val intent = Intent(context, FloatingWidgetService::class.java).apply {
+                action = FloatingWidgetService.ACTION_SET_VOICE_LANGUAGE
+                putExtra(FloatingWidgetService.EXTRA_VOICE_LANGUAGE, language)
+            }
+            context.startService(intent)
+        }
+        call.resolve(JSObject().put("language", language))
+    }
+
     /**
      * Mirrors the trader's saved per-mode preferences into shared storage.
      * FloatingWidgetService reads them on every scan, so the background loop
@@ -383,8 +401,12 @@ class OverlayPlugin : Plugin() {
      */
     @PluginMethod
     fun testVoice(call: PluginCall) {
+        val language = FloatingWidgetService.normalizeVoiceLanguage(
+            context.getSharedPreferences(FloatingWidgetService.PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(FloatingWidgetService.KEY_VOICE_LANGUAGE, FloatingWidgetService.VOICE_LANGUAGE_EN),
+        )
         val text = call.getString("text")?.takeIf { it.isNotBlank() }
-            ?: "Voice alerts are working. Buy signal, next candle, confidence eighty five percent."
+            ?: FloatingWidgetService.voiceTestLine(language)
 
         if (testTts == null) {
             pendingTestText = text
@@ -396,13 +418,14 @@ class OverlayPlugin : Plugin() {
                     return@TextToSpeech
                 }
                 val engine = testTts
-                val language = try {
-                    engine?.setLanguage(Locale.US) ?: TextToSpeech.LANG_NOT_SUPPORTED
+                val applied = try {
+                    engine?.setLanguage(FloatingWidgetService.localeForVoiceLanguage(language))
+                        ?: TextToSpeech.LANG_NOT_SUPPORTED
                 } catch (error: Exception) {
                     TextToSpeech.LANG_NOT_SUPPORTED
                 }
-                if (language == TextToSpeech.LANG_MISSING_DATA ||
-                    language == TextToSpeech.LANG_NOT_SUPPORTED
+                if (applied == TextToSpeech.LANG_MISSING_DATA ||
+                    applied == TextToSpeech.LANG_NOT_SUPPORTED
                 ) {
                     engine?.setLanguage(Locale.getDefault())
                 }

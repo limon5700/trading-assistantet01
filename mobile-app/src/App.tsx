@@ -9,11 +9,12 @@ import { SettingsScreen } from './screens/SettingsScreen';
 import { AccountScreen } from './screens/AccountScreen';
 import { BinarySettingsScreen } from './screens/BinarySettingsScreen';
 import { ForexSettingsScreen } from './screens/ForexSettingsScreen';
+import { AudioSettingsScreen } from './screens/AudioSettingsScreen';
 
-type Screen = 'hub' | 'settings' | 'account' | 'binary' | 'forex';
+type Screen = 'hub' | 'settings' | 'account' | 'binary' | 'forex' | 'audio';
 
 export default function App() {
-  const { booting, user, token } = useSession();
+  const { booting, user, token, voiceLanguage } = useSession();
   const [screen, setScreen] = useState<Screen>('hub');
 
   useEffect(() => {
@@ -26,6 +27,13 @@ export default function App() {
     if (!token || !API_BASE_URL || !isNativeOverlayAvailable()) return;
     TradingOverlay.updateServerUrl({ serverUrl: API_BASE_URL, token }).catch(() => undefined);
   }, [token, user?.account_status]);
+
+  // Keep the widget's spoken language in step with the saved preference, so it
+  // is already right the next time the widget is switched on.
+  useEffect(() => {
+    if (!isNativeOverlayAvailable()) return;
+    TradingOverlay.setVoiceLanguage({ language: voiceLanguage }).catch(() => undefined);
+  }, [voiceLanguage]);
 
   if (booting) {
     return (
@@ -47,6 +55,7 @@ export default function App() {
         onOpenAccount={() => setScreen('account')}
         onOpenBinary={() => setScreen('binary')}
         onOpenForex={() => setScreen('forex')}
+        onOpenAudio={() => setScreen('audio')}
       />
     );
   }
@@ -54,6 +63,7 @@ export default function App() {
   if (screen === 'account') return <AccountScreen onBack={() => setScreen('settings')} />;
   if (screen === 'binary') return <BinarySettingsScreen onBack={() => setScreen('settings')} />;
   if (screen === 'forex') return <ForexSettingsScreen onBack={() => setScreen('settings')} />;
+  if (screen === 'audio') return <AudioSettingsScreen onBack={() => setScreen('settings')} />;
 
   return <ControlHub onOpenSettings={() => setScreen('settings')} />;
 }

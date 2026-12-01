@@ -4,40 +4,44 @@
     android:layout_width="wrap_content"
     android:layout_height="wrap_content">
 
-    <!-- Collapsed "Show less" state: compact circle. Tap anywhere for the signal. -->
+    <!--
+        Collapsed "show less" state: the tile and the logo cover the whole widget
+        (no circular bubble). One tap asks for a signal, a double tap opens the card.
+    -->
     <LinearLayout
         android:id="@+id/bubble_view"
-        android:layout_width="100dp"
-        android:layout_height="100dp"
+        android:layout_width="108dp"
+        android:layout_height="108dp"
         android:background="@drawable/overlay_bubble"
         android:clickable="true"
         android:contentDescription="Liven trading widget"
         android:elevation="8dp"
         android:gravity="center"
         android:orientation="vertical"
-        android:padding="7dp">
+        android:padding="5dp">
 
         <TextView
             android:id="@+id/bubble_mode"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="BIN"
-            android:textColor="#2563EB"
+            android:textColor="#86EFAC"
             android:textSize="9sp"
             android:textStyle="bold" />
 
-        <!-- Idle shows the Liven logo; a live trade replaces it with the clock. -->
+        <!-- The logo fills the widget; a live trade replaces it with the clock. -->
         <FrameLayout
-            android:layout_width="56dp"
-            android:layout_height="56dp"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
             android:layout_marginTop="1dp">
 
             <ImageView
                 android:id="@+id/bubble_logo"
-                android:layout_width="50dp"
-                android:layout_height="50dp"
-                android:layout_gravity="center"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
                 android:contentDescription="Liven"
+                android:scaleType="fitCenter"
                 android:src="@drawable/liven_logo" />
 
             <TextView
@@ -90,10 +94,10 @@
             android:id="@+id/expand_button"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:contentDescription="Show more"
+            android:contentDescription="Double tap to show more"
             android:layout_marginTop="1dp"
-            android:text="⌃ show more"
-            android:textColor="#64748B"
+            android:text="⌃ double tap"
+            android:textColor="#A7F3D0"
             android:textSize="8sp"
             android:textStyle="bold" />
     </LinearLayout>

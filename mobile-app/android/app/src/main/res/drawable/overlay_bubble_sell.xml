@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- SELL state: the floating bubble turns red. -->
+<!-- SELL state: the floating widget turns red. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="oval">
+    android:shape="rectangle">
     <solid android:color="#DC2626" />
+    <corners android:radius="26dp" />
     <stroke
         android:width="2dp"
         android:color="#7F1D1D" />

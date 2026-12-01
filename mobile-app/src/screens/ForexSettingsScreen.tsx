@@ -12,17 +12,13 @@ const TIMEFRAMES = ['1M', '5M', '15M', '1H', '4H'];
 export function ForexSettingsScreen({ onBack }: ForexSettingsScreenProps) {
   const { tradeSettings, saveTradeSettings } = useSession();
 
-  const [confidence, setConfidence] = useState(tradeSettings.forex_min_confidence);
   const [timeframe, setTimeframe] = useState(tradeSettings.forex_timeframe);
-  const [strategy, setStrategy] = useState(tradeSettings.forex_strategy);
   const [saving, setSaving] = useState(false);
   const [savedFlash, setSavedFlash] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setConfidence(tradeSettings.forex_min_confidence);
     setTimeframe(tradeSettings.forex_timeframe);
-    setStrategy(tradeSettings.forex_strategy);
   }, [tradeSettings]);
 
   useEffect(() => {
@@ -31,33 +27,26 @@ export function ForexSettingsScreen({ onBack }: ForexSettingsScreenProps) {
     return () => window.clearTimeout(timer);
   }, [savedFlash]);
 
-  const dirty =
-    confidence !== tradeSettings.forex_min_confidence ||
-    timeframe !== tradeSettings.forex_timeframe ||
-    strategy !== tradeSettings.forex_strategy;
+  const dirty = timeframe !== tradeSettings.forex_timeframe;
 
   async function save() {
     if (saving) return;
     setSaving(true);
     setError(null);
     try {
-      await saveTradeSettings({
-        forex_min_confidence: confidence,
-        forex_timeframe: timeframe,
-        forex_strategy: strategy,
-      });
+      await saveTradeSettings({ forex_timeframe: timeframe });
       // Push the new values straight into the floating widget as well.
       if (isNativeOverlayAvailable()) {
         await TradingOverlay.setTradeSettings({
           binaryMinConfidence: tradeSettings.binary_min_confidence,
           binaryDurationSeconds: tradeSettings.binary_duration_seconds,
           binaryStrategy: tradeSettings.binary_strategy,
-          forexMinConfidence: confidence,
+          forexMinConfidence: tradeSettings.forex_min_confidence,
           forexTimeframe: timeframe,
-          forexStrategy: strategy,
+          forexStrategy: tradeSettings.forex_strategy,
         }).catch(() => undefined);
       }
-      setSavedFlash('Forex settings saved. The AI now uses them on every scan.');
+      setSavedFlash('Forex timeframe saved. The AI now uses it on every scan.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save your forex settings.');
     } finally {
@@ -88,24 +77,6 @@ export function ForexSettingsScreen({ onBack }: ForexSettingsScreenProps) {
 
       <section className="card">
         <div className="range-field">
-          <div className="range-head">
-            <label htmlFor="forex-confidence">Minimum confidence</label>
-            <strong>{confidence}%</strong>
-          </div>
-          <input
-            id="forex-confidence"
-            className="range"
-            type="range"
-            min={50}
-            max={95}
-            step={1}
-            value={confidence}
-            onChange={(event) => setConfidence(Number(event.target.value))}
-          />
-          <p className="micro-hint">Below this confidence the signal is still BUY/SELL, but with a lower confidence number.</p>
-        </div>
-
-        <div className="range-field">
           <span className="range-head">
             <span>Preferred timeframe</span>
             <strong>{timeframe}</strong>
@@ -122,22 +93,7 @@ export function ForexSettingsScreen({ onBack }: ForexSettingsScreenProps) {
               </button>
             ))}
           </div>
-        </div>
-
-        <div className="field">
-          <label className="field-label" htmlFor="forex-strategy">
-            My forex strategy
-          </label>
-          <textarea
-            id="forex-strategy"
-            className="input textarea"
-            rows={4}
-            maxLength={4000}
-            placeholder="e.g. Only take SMC continuation after a liquidity sweep. Minimum 1:2 risk-to-reward. Avoid news candles."
-            value={strategy}
-            onChange={(event) => setStrategy(event.target.value)}
-          />
-          <p className="micro-hint">Your notes are sent to the AI with every forex scan.</p>
+          <p className="micro-hint">The AI reads the chart on this timeframe for every forex signal.</p>
         </div>
 
         <button

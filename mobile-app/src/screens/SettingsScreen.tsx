@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useSession } from '../lib/session';
 import { TradingOverlay, isNativeOverlayAvailable } from '../lib/overlay';
 import { APP_VERSION } from '../lib/settings';
+import { voiceOption } from '../lib/voice';
 import { LegalModal } from '../components/LegalModal';
 
 interface SettingsScreenProps {
@@ -9,12 +10,17 @@ interface SettingsScreenProps {
   onOpenAccount: () => void;
   onOpenBinary: () => void;
   onOpenForex: () => void;
+  onOpenAudio: () => void;
 }
 
-const VOICE_TEST_TEXT = 'Voice alerts are working. Binary buy signal, next candle, sixty seconds, confidence eighty five percent.';
-
-export function SettingsScreen({ onBack, onOpenAccount, onOpenBinary, onOpenForex }: SettingsScreenProps) {
-  const { settings, config, voiceAlerts, setVoiceAlerts, logout } = useSession();
+export function SettingsScreen({
+  onBack,
+  onOpenAccount,
+  onOpenBinary,
+  onOpenForex,
+  onOpenAudio,
+}: SettingsScreenProps) {
+  const { settings, config, voiceAlerts, setVoiceAlerts, voiceLanguage, logout } = useSession();
 
   const [savedFlash, setSavedFlash] = useState<string | null>(null);
   const [voiceBusy, setVoiceBusy] = useState(false);
@@ -39,16 +45,17 @@ export function SettingsScreen({ onBack, onOpenAccount, onOpenBinary, onOpenFore
     if (voiceBusy) return;
     setVoiceBusy(true);
     setError(null);
+    const option = voiceOption(voiceLanguage);
     try {
       if (isNativeOverlayAvailable()) {
-        await TradingOverlay.testVoice({ text: VOICE_TEST_TEXT });
-        setSavedFlash('Test sentence sent to Android text-to-speech.');
+        await TradingOverlay.testVoice({ text: option.sample });
+        setSavedFlash(`Test sentence sent to Android text-to-speech in ${option.label}.`);
       } else if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        const utterance = new SpeechSynthesisUtterance(VOICE_TEST_TEXT);
-        utterance.lang = 'en-US';
+        const utterance = new SpeechSynthesisUtterance(option.sample);
+        utterance.lang = option.locale;
         window.speechSynthesis.cancel();
         window.speechSynthesis.speak(utterance);
-        setSavedFlash('Test sentence sent to the browser voice engine.');
+        setSavedFlash(`Test sentence sent to the browser voice engine in ${option.label}.`);
       } else {
         setError('This device has no text-to-speech engine available.');
       }
@@ -101,7 +108,7 @@ export function SettingsScreen({ onBack, onOpenAccount, onOpenBinary, onOpenFore
           <button type="button" className="menu-item" onClick={onOpenBinary}>
             <span>
               <span className="menu-label">Binary trade settings</span>
-              <small>Confidence, duration and strategy</small>
+              <small>Preferred trade duration</small>
             </span>
             <span className="menu-chevron" aria-hidden="true">
               ›
@@ -110,7 +117,7 @@ export function SettingsScreen({ onBack, onOpenAccount, onOpenBinary, onOpenFore
           <button type="button" className="menu-item" onClick={onOpenForex}>
             <span>
               <span className="menu-label">Forex trade settings</span>
-              <small>Confidence, timeframe and strategy</small>
+              <small>Preferred timeframe</small>
             </span>
             <span className="menu-chevron" aria-hidden="true">
               ›
@@ -121,6 +128,18 @@ export function SettingsScreen({ onBack, onOpenAccount, onOpenBinary, onOpenFore
 
       <section className="card">
         <h2>Voice &amp; app info</h2>
+        <div className="menu-list">
+          <button type="button" className="menu-item" onClick={onOpenAudio}>
+            <span>
+              <span className="menu-label">Audio settings</span>
+              <small>Output voice language · {voiceOption(voiceLanguage).label}</small>
+            </span>
+            <span className="menu-chevron" aria-hidden="true">
+              ›
+            </span>
+          </button>
+        </div>
+
         <div className="setting-row">
           <div>
             <p className="setting-title">Voice alerts</p>
