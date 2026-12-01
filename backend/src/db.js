@@ -140,6 +140,7 @@ const CONTENT_DDL = [
     binary_strategy TEXT NULL,
     forex_min_confidence INT UNSIGNED NOT NULL DEFAULT 70,
     forex_timeframe VARCHAR(8) NOT NULL DEFAULT '15M',
+    forex_expiry_seconds INT UNSIGNED NOT NULL DEFAULT 900,
     forex_strategy TEXT NULL,
     updated_at DATETIME NOT NULL,
     PRIMARY KEY (user_id),
@@ -295,6 +296,8 @@ export async function initSchema() {
     await db.exec(statement);
   }
 
+  await migrateTradeSettingsColumns(db);
+
   await ensureDefaults(db);
   return 'mysql';
 }
@@ -333,6 +336,31 @@ async function migrateSourceType(db) {
     );
   } catch (error) {
     console.warn(`[db] could not widen knowledge_base.source_type: ${error?.message || error}`);
+  }
+}
+
+/**
+ * The forex expiry is newer than the first trade settings table, so installs
+ * created before it need the column added once. Existing rows keep the default.
+ */
+async function migrateTradeSettingsColumns(db) {
+  const existing = new Set(
+    (
+      await db.all(
+        `SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user_trade_settings'`,
+      )
+    ).map((row) => String(row.name).toLowerCase()),
+  );
+  if (existing.has('forex_expiry_seconds')) return;
+  try {
+    await db.exec(
+      'ALTER TABLE user_trade_settings ADD COLUMN forex_expiry_seconds INT UNSIGNED NOT NULL DEFAULT 900 AFTER forex_timeframe',
+    );
+  } catch (error) {
+    console.warn(
+      `[db] could not add user_trade_settings.forex_expiry_seconds: ${error?.message || error}`,
+    );
   }
 }
 

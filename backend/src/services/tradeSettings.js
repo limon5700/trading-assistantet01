@@ -2,6 +2,7 @@ import { getDb, timestamp } from '../db.js';
 
 export const BINARY_DURATIONS = [5, 15, 30, 60, 180, 300];
 export const FOREX_TIMEFRAMES = ['1M', '5M', '15M', '1H', '4H'];
+export const FOREX_EXPIRIES = [300, 900, 1800, 3600, 14400];
 
 export const DEFAULT_TRADE_SETTINGS = {
   binary_min_confidence: 60,
@@ -9,6 +10,7 @@ export const DEFAULT_TRADE_SETTINGS = {
   binary_strategy: '',
   forex_min_confidence: 60,
   forex_timeframe: '15M',
+  forex_expiry_seconds: 900,
   forex_strategy: '',
 };
 
@@ -35,6 +37,11 @@ export function mapTradeSettings(row) {
   const timeframe = FOREX_TIMEFRAMES.includes(String(row.forex_timeframe || '').toUpperCase())
     ? String(row.forex_timeframe).toUpperCase()
     : DEFAULT_TRADE_SETTINGS.forex_timeframe;
+  const forexExpiry = pick(
+    row.forex_expiry_seconds,
+    FOREX_EXPIRIES,
+    DEFAULT_TRADE_SETTINGS.forex_expiry_seconds,
+  );
 
   return {
     binary_min_confidence: clampConfidence(row.binary_min_confidence, DEFAULT_TRADE_SETTINGS.binary_min_confidence),
@@ -42,6 +49,7 @@ export function mapTradeSettings(row) {
     binary_strategy: row.binary_strategy ?? '',
     forex_min_confidence: clampConfidence(row.forex_min_confidence, DEFAULT_TRADE_SETTINGS.forex_min_confidence),
     forex_timeframe: timeframe,
+    forex_expiry_seconds: forexExpiry,
     forex_strategy: row.forex_strategy ?? '',
   };
 }
@@ -72,6 +80,11 @@ export async function saveTradeSettings(userId, input = {}) {
     forex_timeframe: FOREX_TIMEFRAMES.includes(String(input.forex_timeframe || '').toUpperCase())
       ? String(input.forex_timeframe).toUpperCase()
       : current.forex_timeframe,
+    forex_expiry_seconds: pick(
+      input.forex_expiry_seconds,
+      FOREX_EXPIRIES,
+      current.forex_expiry_seconds,
+    ),
     forex_strategy: cleanStrategy(input.forex_strategy, current.forex_strategy),
   };
 
@@ -83,7 +96,8 @@ export async function saveTradeSettings(userId, input = {}) {
     await db.run(
       `UPDATE user_trade_settings
        SET binary_min_confidence = ?, binary_duration_seconds = ?, binary_strategy = ?,
-           forex_min_confidence = ?, forex_timeframe = ?, forex_strategy = ?, updated_at = ?
+           forex_min_confidence = ?, forex_timeframe = ?, forex_expiry_seconds = ?,
+           forex_strategy = ?, updated_at = ?
        WHERE user_id = ?`,
       [
         next.binary_min_confidence,
@@ -91,6 +105,7 @@ export async function saveTradeSettings(userId, input = {}) {
         next.binary_strategy,
         next.forex_min_confidence,
         next.forex_timeframe,
+        next.forex_expiry_seconds,
         next.forex_strategy,
         timestamp(),
         Number(userId),
@@ -100,8 +115,8 @@ export async function saveTradeSettings(userId, input = {}) {
     await db.run(
       `INSERT INTO user_trade_settings
          (user_id, binary_min_confidence, binary_duration_seconds, binary_strategy,
-          forex_min_confidence, forex_timeframe, forex_strategy, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          forex_min_confidence, forex_timeframe, forex_expiry_seconds, forex_strategy, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         Number(userId),
         next.binary_min_confidence,
@@ -109,6 +124,7 @@ export async function saveTradeSettings(userId, input = {}) {
         next.binary_strategy,
         next.forex_min_confidence,
         next.forex_timeframe,
+        next.forex_expiry_seconds,
         next.forex_strategy,
         timestamp(),
       ],

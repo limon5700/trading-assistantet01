@@ -107,6 +107,7 @@ class FloatingWidgetService : Service() {
         const val KEY_BINARY_STRATEGY = "binary_strategy"
         const val KEY_FOREX_MIN_CONFIDENCE = "forex_min_confidence"
         const val KEY_FOREX_TIMEFRAME = "forex_timeframe"
+        const val KEY_FOREX_EXPIRY = "forex_expiry_seconds"
         const val KEY_FOREX_STRATEGY = "forex_strategy"
 
         const val MODE_BINARY = "BINARY"
@@ -183,7 +184,7 @@ class FloatingWidgetService : Service() {
         // Audio settings. They never replace a signal sentence, they are only
         // what the widget says about what it can see on screen.
         private fun lineNoChart(language: String): String = when (normalizeVoiceLanguage(language)) {
-            "bn" -> "আমি এখন কোনো ট্রেডিং চার্ট দেখতে পাচ্ছি না। চার্ট খুললে আমাকে জানান।"
+            "bn" -> "আমি কোনো ট্রেডিং চার্ট দেখতে পাচ্ছি না। আগে একটি চার্ট ওপেন করুন।"
             "ur" -> "مجھے ابھی کوئی ٹریڈنگ چارٹ نظر نہیں آ رہا۔ چارٹ کھول لیں تو مجھے بتائیں۔"
             "hi" -> "मुझे अभी कोई ट्रेडिंग चार्ट नहीं दिख रहा। चार्ट खोलें तो मुझे बताएं।"
             "es" -> "Ahora mismo no veo ningún gráfico de trading. Abre un gráfico y avísame."
@@ -203,7 +204,7 @@ class FloatingWidgetService : Service() {
 
         private fun lineOpenChart(language: String): String =
             when (normalizeVoiceLanguage(language)) {
-                "bn" -> "আগে একটি ট্রেডিং চার্ট খুলুন, তারপর আবার চাপ দিন।"
+                "bn" -> "আমি কোনো ট্রেডিং চার্ট দেখতে পাচ্ছি না। আগে একটি চার্ট ওপেন করুন।"
                 "ur" -> "پہلے ٹریڈنگ چارٹ کھولیں، پھر دوبارہ دبائیں۔"
                 "hi" -> "पहले ट्रेडिंग चार्ट खोलें, फिर दोबारा दबाएं।"
                 "es" -> "Abre un gráfico de trading primero y vuelve a intentarlo."
@@ -1004,8 +1005,12 @@ class FloatingWidgetService : Service() {
             if (resolvedMode == MODE_FOREX) {
                 val grade = analysis.optString("setup_grade", "—").ifBlank { "—" }
                 val market = analysis.optString("market_type", "—").ifBlank { "—" }
+                val expiry = analysis.optString("expiry_label").ifBlank {
+                    "${analysis.optInt("duration_seconds", 900)}s"
+                }
                 timingText?.text =
-                    "Timeframe: ${analysis.optString("timeframe", "—")} · Grade $grade · $market"
+                    "Timeframe: ${analysis.optString("timeframe", "—")} · Expiry $expiry · " +
+                        "Grade $grade · $market"
                 levelsText?.text = buildString {
                     append("Entry ").append(analysis.optString("entry_price", "—"))
                     append("  ·  SL ").append(analysis.optString("stop_loss", "—"))
@@ -1065,16 +1070,34 @@ class FloatingWidgetService : Service() {
      */
     private fun reportFailure(message: String, noChart: Boolean = false) {
         if (noChart) {
-            chartVisible = false
-            announcedAsset = ""
+            reportNoChart(message)
+            return
         }
         if (deliverWhenReady || showWhenReady) {
             broadcastError(message)
             showScanFailure(message)
-            // A tap that found no chart is told what to do, in the picked language.
-            if (noChart) speak(lineOpenChart(voiceLanguage()))
         } else {
             Log.w(TAG, "Background scan skipped: $message")
+        }
+    }
+
+    /**
+     * A screen without a chart is not a trade. The card explains it instead of
+     * showing a blind BUY/SELL, and the voice asks for a chart in the language
+     * picked in Audio settings.
+     */
+    private fun reportNoChart(message: String) {
+        val hadChart = chartVisible
+        chartVisible = false
+        announcedAsset = ""
+        if (deliverWhenReady || showWhenReady) {
+            broadcastError(message)
+            showScanFailure(message)
+            speak(lineOpenChart(voiceLanguage()))
+        } else {
+            Log.i(TAG, "No chart on screen: $message")
+            // Said once when the chart goes away, not on every silent scan.
+            if (hadChart) speak(lineNoChart(voiceLanguage()))
         }
     }
 
@@ -1115,13 +1138,16 @@ class FloatingWidgetService : Service() {
             val entry = analysis.optString("entry_price").trim()
             val stop = analysis.optString("stop_loss").trim()
             val target = analysis.optString("take_profit").trim()
+            val expiry = analysis.optString("expiry_label").ifBlank {
+                "${analysis.optInt("duration_seconds", 900)}s"
+            }
             when (code) {
-                "bn" -> "এন্ট্রি $entry, স্টপ লস $stop, টেক প্রফিট $target$fullStop"
-                "ur" -> "انٹری $entry، اسٹاپ لاس $stop، ٹیک پرافٹ $target$fullStop"
-                "hi" -> "एंट्री $entry, स्टॉप लॉस $stop, टेक प्रॉफिट $target$fullStop"
-                "es" -> "Entrada $entry, stop loss $stop, objetivo $target$fullStop"
-                "zh" -> "入场 $entry，止损 $stop，止盈 $target$fullStop"
-                else -> "Entry $entry, stop loss $stop, take profit $target$fullStop"
+                "bn" -> "এন্ট্রি $entry, স্টপ লস $stop, টেক প্রফিট $target, এক্সপায়ারি $expiry$fullStop"
+                "ur" -> "انٹری $entry، اسٹاپ لاس $stop، ٹیک پرافٹ $target، میعاد $expiry$fullStop"
+                "hi" -> "एंट्री $entry, स्टॉप लॉस $stop, टेक प्रॉफिट $target, एक्सपायरी $expiry$fullStop"
+                "es" -> "Entrada $entry, stop loss $stop, objetivo $target, vence en $expiry$fullStop"
+                "zh" -> "入场 $entry，止损 $stop，止盈 $target，到期 $expiry$fullStop"
+                else -> "Entry $entry, stop loss $stop, take profit $target, expiry $expiry$fullStop"
             }
         } else {
             val expiry = analysis.optString("expiry_label").ifBlank {
@@ -1335,7 +1361,9 @@ class FloatingWidgetService : Service() {
         val signal = analysis.optString("signal").uppercase(Locale.US)
         if (signal != "BUY" && signal != "SELL") return
 
-        val seconds = analysis.optInt("duration_seconds", 60).coerceIn(15, 300)
+        // Forex expiries run up to four hours, binary up to five minutes.
+        val seconds = analysis.optInt("duration_seconds", 60)
+            .coerceIn(15, if (mode == MODE_FOREX) 14_400 else 300)
         val now = System.currentTimeMillis()
         // The trade runs from its entry, not from the tap: a next-candle call
         // delivered a minute early still owns the minute after that open.
@@ -1816,6 +1844,10 @@ class FloatingWidgetService : Service() {
                         prefs.getInt(KEY_FOREX_MIN_CONFIDENCE, 60),
                     )
                     body.put("preferred_timeframe", prefs.getString(KEY_FOREX_TIMEFRAME, "15M"))
+                    body.put(
+                        "preferred_forex_expiry_seconds",
+                        prefs.getInt(KEY_FOREX_EXPIRY, 900),
+                    )
                     body.put("user_custom_strategy", prefs.getString(KEY_FOREX_STRATEGY, ""))
                 } else {
                     body.put(
@@ -1865,16 +1897,31 @@ class FloatingWidgetService : Service() {
                 val captureMs = (requestStart - scanStartedAt).coerceAtLeast(0L)
 
                 if (status !in 200..299) {
-                    val message = runCatching {
-                        JSONObject(responseText).optString("error")
-                    }.getOrNull().takeUnless { it.isNullOrBlank() }
+                    val payload = runCatching { JSONObject(responseText) }.getOrNull()
+                    val message = payload?.optString("error").takeUnless { it.isNullOrBlank() }
                         ?: "Server returned HTTP $status"
-                    reportFailure(message)
+                    val code = payload?.optString("code").orEmpty()
+                    if (code == "NO_CHART" || code == "CAPTURE_UNREADABLE") {
+                        reportNoChart(message)
+                    } else {
+                        reportFailure(message)
+                    }
                     finishAnalysis(delivered = false)
                     return@execute
                 }
 
                 val analysis = JSONObject(responseText)
+                // The server refuses to turn a screen without a chart into a
+                // trade: it answers NO_CHART instead of a blind BUY or SELL.
+                if (analysis.optBoolean("no_chart", false)) {
+                    reportNoChart(
+                        analysis.optString("message").ifBlank {
+                            "No trading chart is on screen. Open a chart and scan again."
+                        },
+                    )
+                    finishAnalysis(delivered = false)
+                    return@execute
+                }
                 val decision = analysis.optString("signal").uppercase(Locale.US)
                 if (decision !in DECISIONS) {
                     // A 200 without a decision is a failed scan, not a signal.

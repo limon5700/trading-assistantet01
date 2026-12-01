@@ -48,6 +48,7 @@ export function BinarySettingsScreen({ onBack }: BinarySettingsScreenProps) {
           binaryStrategy: tradeSettings.binary_strategy,
           forexMinConfidence: tradeSettings.forex_min_confidence,
           forexTimeframe: tradeSettings.forex_timeframe,
+          forexExpirySeconds: tradeSettings.forex_expiry_seconds,
           forexStrategy: tradeSettings.forex_strategy,
         }).catch(() => undefined);
       }
@@ -83,7 +84,7 @@ export function BinarySettingsScreen({ onBack }: BinarySettingsScreenProps) {
       <section className="card">
         <div className="range-field">
           <span className="range-head">
-            <span>Preferred duration</span>
+            <span>Expiry time</span>
             <strong>{durationLabel(duration)}</strong>
           </span>
           <div className="chip-row">
@@ -98,7 +99,9 @@ export function BinarySettingsScreen({ onBack }: BinarySettingsScreenProps) {
               </button>
             ))}
           </div>
-          <p className="micro-hint">The widget counts this duration down from entry to expiry.</p>
+          <p className="micro-hint">
+            Signals are timed to this expiry and the widget holds its cooldown until it ends.
+          </p>
         </div>
 
         <button

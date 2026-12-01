@@ -104,7 +104,7 @@ export function SettingsScreen({
           <button type="button" className="menu-item" onClick={onOpenBinary}>
             <span>
               <span className="menu-label">Binary trade settings</span>
-              <small>Preferred trade duration</small>
+              <small>Signal expiry time</small>
             </span>
             <span className="menu-chevron" aria-hidden="true">
               ›
@@ -113,7 +113,7 @@ export function SettingsScreen({
           <button type="button" className="menu-item" onClick={onOpenForex}>
             <span>
               <span className="menu-label">Forex trade settings</span>
-              <small>Preferred timeframe</small>
+              <small>Timeframe and expiry time</small>
             </span>
             <span className="menu-chevron" aria-hidden="true">
               ›

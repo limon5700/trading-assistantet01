@@ -8,17 +8,26 @@ interface ForexSettingsScreenProps {
 
 const TIMEFRAMES = ['1M', '5M', '15M', '1H', '4H'];
 
+const EXPIRIES = [300, 900, 1800, 3600, 14400];
+
+function expiryLabel(seconds: number): string {
+  if (seconds < 3600) return `${seconds / 60}m`;
+  return `${seconds / 3600}h`;
+}
+
 /** Forex-only trade rules, opened from Settings → Forex trade settings. */
 export function ForexSettingsScreen({ onBack }: ForexSettingsScreenProps) {
   const { tradeSettings, saveTradeSettings } = useSession();
 
   const [timeframe, setTimeframe] = useState(tradeSettings.forex_timeframe);
+  const [expiry, setExpiry] = useState(tradeSettings.forex_expiry_seconds);
   const [saving, setSaving] = useState(false);
   const [savedFlash, setSavedFlash] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setTimeframe(tradeSettings.forex_timeframe);
+    setExpiry(tradeSettings.forex_expiry_seconds);
   }, [tradeSettings]);
 
   useEffect(() => {
@@ -27,14 +36,16 @@ export function ForexSettingsScreen({ onBack }: ForexSettingsScreenProps) {
     return () => window.clearTimeout(timer);
   }, [savedFlash]);
 
-  const dirty = timeframe !== tradeSettings.forex_timeframe;
+  const dirty =
+    timeframe !== tradeSettings.forex_timeframe ||
+    expiry !== tradeSettings.forex_expiry_seconds;
 
   async function save() {
     if (saving) return;
     setSaving(true);
     setError(null);
     try {
-      await saveTradeSettings({ forex_timeframe: timeframe });
+      await saveTradeSettings({ forex_timeframe: timeframe, forex_expiry_seconds: expiry });
       // Push the new values straight into the floating widget as well.
       if (isNativeOverlayAvailable()) {
         await TradingOverlay.setTradeSettings({
@@ -43,10 +54,11 @@ export function ForexSettingsScreen({ onBack }: ForexSettingsScreenProps) {
           binaryStrategy: tradeSettings.binary_strategy,
           forexMinConfidence: tradeSettings.forex_min_confidence,
           forexTimeframe: timeframe,
+          forexExpirySeconds: expiry,
           forexStrategy: tradeSettings.forex_strategy,
         }).catch(() => undefined);
       }
-      setSavedFlash('Forex timeframe saved. The AI now uses it on every scan.');
+      setSavedFlash('Forex timeframe and expiry saved. The AI now uses them on every scan.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save your forex settings.');
     } finally {
@@ -94,6 +106,28 @@ export function ForexSettingsScreen({ onBack }: ForexSettingsScreenProps) {
             ))}
           </div>
           <p className="micro-hint">The AI reads the chart on this timeframe for every forex signal.</p>
+        </div>
+
+        <div className="range-field">
+          <span className="range-head">
+            <span>Expiry time</span>
+            <strong>{expiryLabel(expiry)}</strong>
+          </span>
+          <div className="chip-row">
+            {EXPIRIES.map((seconds) => (
+              <button
+                key={seconds}
+                type="button"
+                className={`chip${expiry === seconds ? ' active' : ''}`}
+                onClick={() => setExpiry(seconds)}
+              >
+                {expiryLabel(seconds)}
+              </button>
+            ))}
+          </div>
+          <p className="micro-hint">
+            Every forex signal expires on this clock and the widget holds its cooldown until it ends.
+          </p>
         </div>
 
         <button

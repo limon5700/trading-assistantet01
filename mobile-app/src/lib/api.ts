@@ -79,6 +79,8 @@ export interface ForexAnalysis extends AnalysisBase {
   entry_price: string;
   stop_loss: string;
   take_profit: string;
+  duration_seconds: number;
+  expiry_label: string;
 }
 
 export type ChartAnalysis = BinaryAnalysis | ForexAnalysis;
@@ -89,6 +91,7 @@ export interface TradeSettings {
   binary_strategy: string;
   forex_min_confidence: number;
   forex_timeframe: string;
+  forex_expiry_seconds: number;
   forex_strategy: string;
 }
 

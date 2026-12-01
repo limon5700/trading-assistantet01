@@ -238,6 +238,11 @@ const MODE_SCHEMAS = {
       entry_price: { type: SchemaType.STRING, description: 'Entry price as a decimal string, e.g. "2645.50".' },
       stop_loss: { type: SchemaType.STRING, description: 'Stop-loss price as a decimal string, e.g. "2638.00".' },
       take_profit: { type: SchemaType.STRING, description: 'Take-profit price as a decimal string, e.g. "2660.00".' },
+      duration_seconds: {
+        type: SchemaType.INTEGER,
+        description: 'Trade expiry in seconds, matching the trader preferred expiry (e.g. 900 for 15 minutes).',
+      },
+      expiry_label: { type: SchemaType.STRING, description: 'Human expiry label such as "15 Minutes (900s)".' },
       reason: { type: SchemaType.STRING, description: 'One short technical reason, max ~160 characters.' },
       voice_summary: {
         type: SchemaType.STRING,
@@ -260,6 +265,8 @@ const MODE_SCHEMAS = {
       'entry_price',
       'stop_loss',
       'take_profit',
+      'duration_seconds',
+      'expiry_label',
       'reason',
       'voice_summary',
     ],
@@ -411,6 +418,7 @@ FOREX RULES
 - For a BUY: stop_loss below the invalidation low, take_profit above entry toward the next resistance. For a SELL: the reverse.
 - If the setup does not offer at least 1:1.5 risk-to-reward, still return the direction and cut the confidence.
 - timeframe is the chart interval as printed (1M, 5M, 15M, 1H, 4H). If unreadable, use "unknown".
+- EXPIRY: the trade runs for the trader's preferred expiry, so report it in duration_seconds and describe it in expiry_label (e.g. "15 Minutes (900s)"). It must be between one and about three candles of the chart timeframe; if the preferred expiry cannot fit this chart, keep the preferred number anyway and cut the confidence.
 - Fill market_type, trend_bias, setup_grade, entry_timing, vetoes and key_level honestly. Use ["NONE"] in vetoes only when all seven quality gates passed; OTC needs grade A, a clean level and confidence of at least 72.
 - Mid-range price, conflicting structure, a chased entry or an exhausted last candle are low-confidence conditions (report them in vetoes), never a reason to answer WAIT.`;
 
@@ -422,6 +430,7 @@ export function normalizeMode(value) {
 const SIGNAL_LABELS = { BUY: 'Buy', SELL: 'Sell' };
 const CLOCK_PATTERN = /^([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/;
 const ALLOWED_DURATIONS = [5, 15, 30, 60, 180, 300];
+const ALLOWED_FOREX_EXPIRIES = [300, 900, 1800, 3600, 14400];
 const ALLOWED_TIMEFRAMES = ['1M', '5M', '15M', '1H', '4H'];
 
 function compact(value, maxLength) {
@@ -555,7 +564,28 @@ function normalizeDuration(value, preferred) {
   return Math.min(300, Math.max(5, rounded > 300 ? nearest : nearest));
 }
 
+function normalizeForexExpiry(value, preferred) {
+  const requested = Number(preferred);
+  if (Number.isFinite(requested) && ALLOWED_FOREX_EXPIRIES.includes(Math.round(requested))) {
+    return Math.round(requested);
+  }
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 900;
+  const rounded = Math.round(parsed);
+  if (ALLOWED_FOREX_EXPIRIES.includes(rounded)) return rounded;
+  const nearest = ALLOWED_FOREX_EXPIRIES.reduce(
+    (best, candidate) => (Math.abs(candidate - rounded) < Math.abs(best - rounded) ? candidate : best),
+    ALLOWED_FOREX_EXPIRIES[0],
+  );
+  return nearest;
+}
+
 function expiryLabelFor(seconds) {
+  if (seconds >= 3600) {
+    const hours = seconds / 3600;
+    const label = Number.isInteger(hours) ? String(hours) : hours.toFixed(1);
+    return `${label} Hour${hours === 1 ? '' : 's'} (${seconds}s)`;
+  }
   const minutes = seconds / 60;
   if (seconds < 60) return `${seconds} Seconds (${seconds}s)`;
   const label = Number.isInteger(minutes) ? `${minutes} Minute` : `${minutes.toFixed(1)} Minute`;
@@ -763,7 +793,12 @@ function clampInt(value, min, max, fallback = 0) {
   return Math.max(min, Math.min(max, Math.round(parsed)));
 }
 
-export function validateAnalysis(raw, { mode, minConfidence = 0, preferredDuration = null }) {
+export function validateAnalysis(raw, {
+  mode,
+  minConfidence = 0,
+  preferredDuration = null,
+  preferredForexExpiry = null,
+}) {
   if (!raw || typeof raw !== 'object') throw new Error('Model returned no JSON object');
 
   const resolvedMode = normalizeMode(raw.mode || mode);
@@ -903,6 +938,7 @@ export function validateAnalysis(raw, { mode, minConfidence = 0, preferredDurati
   }
 
   const timeframe = normalizeTimeframe(raw.timeframe ?? raw.timeframe_detected, '15M');
+  const expirySeconds = normalizeForexExpiry(raw.duration_seconds ?? raw.duration, preferredForexExpiry);
   const voiceSummary =
     compact(raw.voice_summary, 240) ||
     `Forex ${SIGNAL_LABELS[finalSignal]} signal on ${spokenAsset(asset)}, ${spokenTimeframe(
@@ -915,6 +951,8 @@ export function validateAnalysis(raw, { mode, minConfidence = 0, preferredDurati
     entry_price: forexPrices?.entry ?? '—',
     stop_loss: forexPrices?.stop ?? '—',
     take_profit: forexPrices?.target ?? '—',
+    duration_seconds: expirySeconds,
+    expiry_label: compact(raw.expiry_label, 48) || expiryLabelFor(expirySeconds),
     voice_summary: voiceSummary,
   };
 }
@@ -1178,6 +1216,7 @@ export async function analyzeChart({
   userCustomStrategy,
   minConfidence,
   preferredDuration,
+  preferredForexExpiry,
   preferredTimeframe,
 }) {
   const resolvedMode = normalizeMode(mode);
@@ -1190,7 +1229,9 @@ export async function analyzeChart({
   const preferred =
     resolvedMode === 'BINARY'
       ? `Preferred expiry: ${preferredDuration ? `${preferredDuration} seconds` : 'trader default (60s)'}.`
-      : `Preferred timeframe: ${normalizeTimeframe(preferredTimeframe, '15M')}.`;
+      : `Preferred timeframe: ${normalizeTimeframe(preferredTimeframe, '15M')}. Preferred expiry: ${
+          preferredForexExpiry ? `${preferredForexExpiry} seconds` : 'trader default (900s)'
+        }.`;
 
   const systemInstruction = [
     DIRECTIONAL_MANDATE,
@@ -1232,7 +1273,9 @@ export async function analyzeChart({
     `Minimum confidence: ${threshold}%`,
     resolvedMode === 'BINARY'
       ? `Preferred duration: ${preferredDuration || 60} seconds`
-      : `Preferred timeframe: ${normalizeTimeframe(preferredTimeframe, '15M')}`,
+      : `Preferred timeframe: ${normalizeTimeframe(preferredTimeframe, '15M')}. Preferred expiry: ${
+          preferredForexExpiry || 900
+        } seconds`,
     'Read the chart first, then apply the trader\'s strategy together with your own market knowledge, name the rule that decided the trade, and only then return the JSON decision. The decision is always BUY or SELL; when no rule is cleanly satisfied, return the higher-probability side with a low confidence.',
   ]
     .filter(Boolean)
@@ -1277,6 +1320,7 @@ export async function analyzeChart({
           mode: resolvedMode,
           minConfidence: threshold,
           preferredDuration,
+          preferredForexExpiry,
         });
         if (isBlindCapture(analysis)) {
           // Retrying the same blind frames would only repeat this answer, so stop

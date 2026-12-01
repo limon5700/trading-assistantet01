@@ -31,6 +31,7 @@ router.put('/trade-settings', async (req, res, next) => {
       'binary_strategy',
       'forex_min_confidence',
       'forex_timeframe',
+      'forex_expiry_seconds',
       'forex_strategy',
     ];
     if (!allowed.some((key) => body[key] !== undefined)) {

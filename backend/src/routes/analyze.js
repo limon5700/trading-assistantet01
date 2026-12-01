@@ -133,6 +133,12 @@ const recentSignals = new Map();
 const COOLDOWN_MIN_MS = 75_000;
 const COOLDOWN_BUFFER_MS = 15_000;
 
+/** True when the model could not read an instrument, i.e. no chart was on screen. */
+function chartIsMissing(analysis) {
+  const asset = String(analysis?.asset ?? '').trim().toLowerCase();
+  return !asset || asset === 'unknown' || asset === 'n/a' || asset === '—';
+}
+
 function applySignalCooldown(userId, analysis) {
   const key = `${userId}:${analysis.mode}`;
   const now = Date.now();
@@ -164,7 +170,10 @@ function applySignalCooldown(userId, analysis) {
     };
   }
 
-  const duration = Math.max(15, Math.min(300, Math.round(Number(analysis.duration_seconds) || 60)));
+  // The cooldown follows the trade's own expiry, so a 15-minute forex plan is
+  // not re-read while that trade is still running.
+  const longest = analysis.mode === 'FOREX' ? 14_400 : 300;
+  const duration = Math.max(15, Math.min(longest, Math.round(Number(analysis.duration_seconds) || 60)));
   const waitMs = Math.max(COOLDOWN_MIN_MS, duration * 1000 + COOLDOWN_BUFFER_MS);
   recentSignals.set(key, {
     signal: analysis.signal,
@@ -215,6 +224,10 @@ router.post('/analyze-chart', analyzeLimiter, requireUser, upload.single('image'
     const preferredTimeframe =
       optionalString(body.preferred_timeframe ?? body.timeframe, 8).toUpperCase() ||
       savedSettings.forex_timeframe;
+    const preferredForexExpiry = optionalNumber(
+      body.preferred_forex_expiry_seconds ?? body.forex_expiry_seconds,
+      savedSettings.forex_expiry_seconds,
+    );
     const userCustomStrategy =
       optionalString(body.user_custom_strategy, 4000) ||
       (mode === 'BINARY' ? savedSettings.binary_strategy : savedSettings.forex_strategy);
@@ -236,8 +249,35 @@ router.post('/analyze-chart', analyzeLimiter, requireUser, upload.single('image'
       userCustomStrategy,
       minConfidence,
       preferredDuration,
+      preferredForexExpiry,
       preferredTimeframe,
     });
+
+    // A screen without a chart must not become a signal. The model is forced to
+    // answer BUY or SELL, so a blind read still carries a direction and an
+    // "unknown" instrument; publishing that is what spoke a signal over a chart
+    // the trader never opened. The app only says "open a chart" instead.
+    if (chartIsMissing(freshAnalysis)) {
+      await logActivity({
+        userId: user.id,
+        action: 'SIGNAL_SCAN',
+        details: {
+          mode: freshAnalysis.mode,
+          no_chart: true,
+          min_confidence: Math.round(minConfidence),
+          model,
+          models_attempted: modelsAttempted,
+          strategy_source: strategySource,
+        },
+      });
+      res.set('Cache-Control', 'no-store');
+      return res.json({
+        no_chart: true,
+        code: 'NO_CHART',
+        mode: freshAnalysis.mode,
+        message: 'No trading chart is on screen. Open a chart and scan again.',
+      });
+    }
 
     // Final guard before the response leaves the server: the signal is always
     // BUY or SELL and the confidence always an integer inside 0-100.

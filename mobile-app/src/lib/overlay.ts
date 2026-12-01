@@ -18,6 +18,7 @@ export interface OverlayTradeSettings {
   binaryStrategy: string;
   forexMinConfidence: number;
   forexTimeframe: string;
+  forexExpirySeconds: number;
   forexStrategy: string;
 }
 

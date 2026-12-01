@@ -33,6 +33,7 @@ export const DEFAULT_TRADE_SETTINGS: TradeSettings = {
   binary_strategy: '',
   forex_min_confidence: 60,
   forex_timeframe: '15M',
+  forex_expiry_seconds: 900,
   forex_strategy: '',
 };
 

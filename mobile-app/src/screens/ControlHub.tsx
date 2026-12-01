@@ -102,6 +102,7 @@ export function ControlHub({ onOpenSettings }: ControlHubProps) {
       binaryStrategy: tradeSettings.binary_strategy,
       forexMinConfidence: tradeSettings.forex_min_confidence,
       forexTimeframe: tradeSettings.forex_timeframe,
+      forexExpirySeconds: tradeSettings.forex_expiry_seconds,
       forexStrategy: tradeSettings.forex_strategy,
     }).catch(() => undefined);
   }, [native, tradeSettings]);

@@ -380,6 +380,9 @@ class OverlayPlugin : Plugin() {
         call.getString("forexTimeframe")?.let {
             prefs.putString(FloatingWidgetService.KEY_FOREX_TIMEFRAME, it.take(8))
         }
+        call.getInt("forexExpirySeconds")?.let {
+            prefs.putInt(FloatingWidgetService.KEY_FOREX_EXPIRY, it.coerceIn(300, 14_400))
+        }
         call.getString("forexStrategy")?.let {
             prefs.putString(FloatingWidgetService.KEY_FOREX_STRATEGY, it.take(4000))
         }
