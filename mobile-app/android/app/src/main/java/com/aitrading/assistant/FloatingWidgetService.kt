@@ -335,6 +335,9 @@ class FloatingWidgetService : Service() {
     private var bubbleTimerGroup: LinearLayout? = null
     private var bubblePhase: TextView? = null
     private var bubbleTimer: TextView? = null
+    private var bubbleConfidence: TextView? = null
+    /** Confidence of the live call, shown on the collapsed tile as well. */
+    private var currentConfidence: Int? = null
     private var signalBadge: TextView? = null
     private var modeBadge: TextView? = null
     private var confidenceText: TextView? = null
@@ -627,6 +630,7 @@ class FloatingWidgetService : Service() {
         bubbleTimerGroup = view.findViewById(R.id.bubble_timer_group)
         bubblePhase = view.findViewById(R.id.bubble_phase)
         bubbleTimer = view.findViewById(R.id.bubble_timer)
+        bubbleConfidence = view.findViewById(R.id.bubble_confidence)
         signalBadge = view.findViewById(R.id.signal_badge)
         modeBadge = view.findViewById(R.id.mode_badge)
         confidenceText = view.findViewById(R.id.confidence_text)
@@ -840,6 +844,8 @@ class FloatingWidgetService : Service() {
             applySignalBadge(signalBadge, "")
             confidenceText?.text = ""
             confidenceBar?.progress = 0
+            currentConfidence = null
+            showBubbleConfidence(null)
             assetText?.text = ""
             candleText?.text = ""
             timingText?.text = ""
@@ -926,6 +932,8 @@ class FloatingWidgetService : Service() {
             applySignalBadge(signalBadge, SCAN_STATE_BUSY)
             confidenceText?.text = ""
             confidenceBar?.progress = 0
+            currentConfidence = null
+            showBubbleConfidence(null)
             reasonText?.text = ""
             voiceText?.text = ""
             statusText?.text = "Scanning…"
@@ -948,6 +956,8 @@ class FloatingWidgetService : Service() {
             applySignalBadge(signalBadge, SCAN_STATE_FAILED)
             confidenceText?.text = ""
             confidenceBar?.progress = 0
+            currentConfidence = null
+            showBubbleConfidence(null)
             reasonText?.text = message
             voiceText?.text = ""
             statusText?.text = message
@@ -986,6 +996,8 @@ class FloatingWidgetService : Service() {
             stopTradeCountdown()
             applySignalTheme(signal)
             applySignalBadge(bubbleSignal, signal, if (hasDecision) confidence else null)
+            currentConfidence = if (hasDecision) confidence else null
+            showBubbleConfidence(currentConfidence)
             updateBubbleSignal()
             applySignalBadge(signalBadge, signal, if (hasDecision) confidence else null)
 
@@ -1528,6 +1540,8 @@ class FloatingWidgetService : Service() {
             bubbleMode?.setTextColor(BUBBLE_ACCENT)
             expandButton?.setTextColor(BUBBLE_MUTED)
             applySignalBadge(bubbleSignal, "")
+            currentConfidence = null
+            showBubbleConfidence(null)
             updateBubbleIdle()
             timingText?.text = "Trade window finished · $expiry"
             updateStatus("Trade window finished · tap for the next signal")
@@ -1560,6 +1574,21 @@ class FloatingWidgetService : Service() {
         bubbleTimerGroup?.visibility = View.VISIBLE
         bubblePhase?.text = phase
         bubbleTimer?.text = clock
+        // The clock replaces the direction badge, so the confidence is repeated
+        // here; otherwise it was only visible after a double tap.
+        showBubbleConfidence(currentConfidence)
+    }
+
+    /** The percent under the clock of the collapsed tile, when there is a call. */
+    private fun showBubbleConfidence(confidence: Int?) {
+        val view = bubbleConfidence ?: return
+        if (confidence == null) {
+            view.text = ""
+            view.visibility = View.GONE
+        } else {
+            view.text = "Confidence $confidence%"
+            view.visibility = View.VISIBLE
+        }
     }
 
     private fun captureAndAnalyze() {
@@ -2113,6 +2142,8 @@ class FloatingWidgetService : Service() {
         bubbleTimerGroup = null
         bubblePhase = null
         bubbleTimer = null
+        bubbleConfidence = null
+        currentConfidence = null
         signalBadge = null
         modeBadge = null
         confidenceText = null
