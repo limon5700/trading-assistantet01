@@ -212,6 +212,34 @@ class FloatingWidgetService : Service() {
                 else -> "Please open a trading chart first, then tap again."
             }
 
+        /**
+         * A chart is on screen but the captured image is unusable: black, blank,
+         * cropped or blocked by the broker app. This is a capture error, not a
+         * reason to ask for a chart the trader already has open.
+         */
+        private fun lineCaptureFailed(language: String): String =
+            when (normalizeVoiceLanguage(language)) {
+                "bn" -> "চার্ট আছে, কিন্তু স্ক্রিনশট ঠিকভাবে আসেনি। স্ক্রিনশট ব্লক করা থাকলে বন্ধ করুন, তারপর আবার ট্যাপ করুন।"
+                "ur" -> "چارٹ موجود ہے، لیکن اسکرین شاٹ صحیح نہیں آیا۔ اسکرین شاٹ بلاک ہو تو بند کریں اور دوبارہ دبائیں۔"
+                "hi" -> "चार्ट मौजूद है, लेकिन स्क्रीनशॉट ठीक से नहीं आया। स्क्रीनशॉट ब्लॉक हो तो बंद करें और फिर दबाएं।"
+                "es" -> "El gráfico está ahí, pero la captura no llegó bien. Desactiva el bloqueo de capturas y vuelve a intentarlo."
+                "zh" -> "图表还在，但截图没有正常获取。请关闭截屏限制后重试。"
+                else -> "The chart is on screen, but the screenshot did not come through properly. Turn off screenshot blocking if it is on, then tap again."
+            }
+
+        /** Says the real reason a requested scan failed, including the detail. */
+        private fun lineScanFailed(language: String, detail: String): String {
+            val reason = detail.trim()
+            return when (normalizeVoiceLanguage(language)) {
+                "bn" -> "চার্ট বিশ্লেষণ করা যায়নি। আবার ট্যাপ করুন। ${reason}"
+                "ur" -> "چارٹ کا تجزیہ نہیں ہو سکا۔ دوبارہ دبائیں۔ ${reason}"
+                "hi" -> "चार्ट का विश्लेषण नहीं हो सका। फिर दबाएं। ${reason}"
+                "es" -> "No pude analizar el gráfico. Vuelve a intentarlo. ${reason}"
+                "zh" -> "无法分析图表。请再试一次。${reason}"
+                else -> if (reason.isEmpty()) "I could not analyse the chart. Tap again." else "I could not analyse the chart: $reason"
+            }
+        }
+
         /** Sample sentence spoken when the language is changed or tested. */
         fun voiceTestLine(language: String?): String =
             when (normalizeVoiceLanguage(language)) {
@@ -261,16 +289,6 @@ class FloatingWidgetService : Service() {
         private const val CHANNEL_ID = "trading_overlay_channel"
         private const val NOTIFICATION_ID = 4310
 
-        /**
-         * The chart is read in the background so a tap can answer instantly, but
-         * only a tap ever shows a signal; background results just fill the cache.
-         */
-        private const val ANALYSIS_INTERVAL_MS = 5_000L
-        /**
-         * A scan takes several seconds to reach the model and answer, so the
-         * silent loop starts one this long before the candle open it is aiming at.
-         */
-        private const val CANDLE_SCAN_LEAD_MS = 12_000L
         private val CANDLE_PERIOD_SECONDS = mapOf(
             "5S" to 5L,
             "15S" to 15L,
@@ -390,8 +408,6 @@ class FloatingWidgetService : Service() {
     private var lastDeliveredAnalysis: JSONObject? = null
     /** Ticks the entry countdown, then the expiry countdown, over the widget. */
     private var tradeCountdown: Runnable? = null
-    /** When the next scan must start to land on a candle open (0 = none). */
-    private var alignedScanAt = 0L
     /** When this scan's capture began, so its share of the latency is logged. */
     @Volatile
     private var scanStartedAt = 0L
@@ -407,29 +423,6 @@ class FloatingWidgetService : Service() {
     /** Holds the first tap briefly so a second tap can open the full card. */
     private var lastBubbleTapAt = 0L
     private val singleTapAction = Runnable { deliverSignal() }
-
-    /**
-     * Silent background analysis loop that keeps the cache warm. A signal names
-     * the next candle it is for, so the loop sleeps until 12 s before that open
-     * and captures then: the answer lands on the open instead of mid-candle.
-     */
-    private val analysisLoop = object : Runnable {
-        override fun run() {
-            if (!isRunning) return
-            val wait = alignedScanAt - System.currentTimeMillis()
-            if (alignedScanAt > 0L && wait > 500L) {
-                handler.postDelayed(this, wait)
-                return
-            }
-            alignedScanAt = 0L
-            if (analyzing) {
-                handler.postDelayed(this, 2_000L)
-                return
-            }
-            captureAndAnalyze()
-            handler.postDelayed(this, ANALYSIS_INTERVAL_MS)
-        }
-    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -477,7 +470,6 @@ class FloatingWidgetService : Service() {
                     clearSignalCard()
                     updateStatus("${modeLabel()} mode · tap Get signal for one live signal")
                     broadcastState(isRunning)
-                    startBackgroundAnalysis(0L)
                 }
             }
 
@@ -495,7 +487,6 @@ class FloatingWidgetService : Service() {
                 // the trader is still reading, but re-read the chart with them.
                 forgetCachedSignal()
                 updateStatus("${modeLabel()} mode · trade settings updated")
-                startBackgroundAnalysis(0L)
             }
 
             ACTION_UPDATE_SERVER -> {
@@ -569,11 +560,10 @@ class FloatingWidgetService : Service() {
             isRunning = true
             broadcastState(true)
             applyModeBadge()
+            // No automatic scan on start: the widget only reads a chart when the
+            // trader asks for a signal, so opening it never produces a trade on
+            // its own.
             updateStatus("${modeLabel()} mode · tap the bubble for one live signal")
-            // The widget speaks the moment it is switched on, before any scan.
-            announceStartState()
-            // Warm the cache immediately so the first tap is already instant.
-            startBackgroundAnalysis(900L)
         } catch (error: Exception) {
             Log.e(TAG, "Could not start screen capture", error)
             broadcastError("Could not start screen capture: ${error.message}")
@@ -1066,14 +1056,6 @@ class FloatingWidgetService : Service() {
     private fun forgetCachedSignal() {
         cachedAnalysis = null
         cachedAt = 0L
-        alignedScanAt = 0L
-    }
-
-    /** Starts (or restarts) the silent loop that keeps the cache warm. */
-    private fun startBackgroundAnalysis(delayMs: Long = ANALYSIS_INTERVAL_MS) {
-        handler.removeCallbacks(analysisLoop)
-        if (!isRunning) return
-        handler.postDelayed(analysisLoop, delayMs)
     }
 
     /**
@@ -1088,8 +1070,27 @@ class FloatingWidgetService : Service() {
         if (deliverWhenReady || showWhenReady) {
             broadcastError(message)
             showScanFailure(message)
+            // Every requested scan that failed says why; silence used to look
+            // like a missing signal with no explanation.
+            speak(lineScanFailed(voiceLanguage(), message))
         } else {
             Log.w(TAG, "Background scan skipped: $message")
+        }
+    }
+
+    /**
+     * The screen frame itself was unusable (black, blank or blocked), which is a
+     * different problem from having no chart open.
+     */
+    private fun reportCaptureFailure(message: String) {
+        chartVisible = false
+        announcedAsset = ""
+        if (deliverWhenReady || showWhenReady) {
+            broadcastError(message)
+            showScanFailure(message)
+            speak(lineCaptureFailed(voiceLanguage()))
+        } else {
+            Log.w(TAG, "Capture failed: $message")
         }
     }
 
@@ -1271,16 +1272,6 @@ class FloatingWidgetService : Service() {
     }
 
     /**
-     * Says what the widget can see the moment it starts: until a scan finds a
-     * chart, it has no chart to read.
-     */
-    private fun announceStartState() {
-        chartVisible = false
-        announcedAsset = ""
-        speak(lineNoChart(voiceLanguage()))
-    }
-
-    /**
      * Announcing a chart is separate from announcing a signal: it fires when a
      * chart first appears or when the trader switches to another pair.
      */
@@ -1427,29 +1418,6 @@ class FloatingWidgetService : Service() {
         val period = CANDLE_PERIOD_SECONDS[timeframe] ?: 60L
         val nowSeconds = System.currentTimeMillis() / 1000L
         return (period - nowSeconds % period).toInt().coerceIn(1, period.toInt())
-    }
-
-    /** Asks the silent loop to begin a scan just before the candle this call targets. */
-    private fun scheduleCandleAlignedScan(analysis: JSONObject) {
-        if (mode == MODE_FOREX) return
-        val signal = analysis.optString("signal").uppercase(Locale.US)
-        if (signal != "BUY" && signal != "SELL") return
-        if (analysis.optString("candle_entry").uppercase(Locale.US) != "NEXT_CANDLE") return
-
-        val entryAt = analysis.optLong("_entry_at", 0L)
-        if (entryAt <= 0L) return
-        val target = entryAt - CANDLE_SCAN_LEAD_MS
-        val now = System.currentTimeMillis()
-        if (target <= now + 2_000L) return
-        // Never park the whole loop on a far-away candle: the cache would go cold.
-        if (target - now > 90_000L) return
-
-        alignedScanAt = target
-        Log.i(
-            TAG,
-            "Candle-aligned scan scheduled in ${(target - now) / 1000}s " +
-                "(12s before the open of ${analysis.optString("asset", "—")} next candle)",
-        )
     }
 
     /** True when this signal's entry window is already over. */
@@ -1707,7 +1675,7 @@ class FloatingWidgetService : Service() {
     private fun liveCaptureFailed(message: String) {
         liveFrames.clear()
         showOverlayAfterCapture()
-        reportFailure(message, noChart = true)
+        reportCaptureFailure(message)
         finishAnalysis(delivered = false)
     }
 
@@ -1930,10 +1898,10 @@ class FloatingWidgetService : Service() {
                     val message = payload?.optString("error").takeUnless { it.isNullOrBlank() }
                         ?: "Server returned HTTP $status"
                     val code = payload?.optString("code").orEmpty()
-                    if (code == "NO_CHART" || code == "CAPTURE_UNREADABLE") {
-                        reportNoChart(message)
-                    } else {
-                        reportFailure(message)
+                    when (code) {
+                        "NO_CHART" -> reportNoChart(message)
+                        "CAPTURE_UNREADABLE" -> reportCaptureFailure(message)
+                        else -> reportFailure(message)
                     }
                     finishAnalysis(delivered = false)
                     return@execute
@@ -1954,7 +1922,7 @@ class FloatingWidgetService : Service() {
                 val decision = analysis.optString("signal").uppercase(Locale.US)
                 if (decision !in DECISIONS) {
                     // A 200 without a decision is a failed scan, not a signal.
-                    reportFailure("The server returned no signal. Tap to retry.", noChart = true)
+                    reportFailure("The server did not finish the chart analysis, so no signal was sent. Tap to retry.")
                     finishAnalysis(delivered = false)
                     return@execute
                 }
@@ -1962,7 +1930,6 @@ class FloatingWidgetService : Service() {
                 // The model reports the candle clock with the signal, so the
                 // entry becomes an absolute time before the answer is cached.
                 stampEntryWindow(analysis)
-                scheduleCandleAlignedScan(analysis)
                 // Says which pair is on screen, once per chart, before the card.
                 val chartLine = chartAnnouncement(analysis)
 
@@ -2069,7 +2036,7 @@ class FloatingWidgetService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Liven")
-            .setContentText("Auto analysis on · tap Signal for one live signal")
+            .setContentText("Tap Signal for one live signal")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setLargeIcon(BitmapFactory.decodeResource(resources, R.drawable.liven_logo))
             .setOngoing(true)

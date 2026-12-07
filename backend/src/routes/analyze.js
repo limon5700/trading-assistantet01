@@ -6,6 +6,7 @@ import { config } from '../config.js';
 import { requireUser } from '../auth.js';
 import { findUserById, logActivity } from '../services/accounts.js';
 import { getTradeSettings } from '../services/tradeSettings.js';
+import { buildKnowledgePrompt, getActiveKnowledge } from '../services/knowledge.js';
 
 const router = express.Router();
 
@@ -232,6 +233,13 @@ router.post('/analyze-chart', analyzeLimiter, requireUser, upload.single('image'
       optionalString(body.user_custom_strategy, 4000) ||
       (mode === 'BINARY' ? savedSettings.binary_strategy : savedSettings.forex_strategy);
 
+    // The strategy library saved by the admins (Strategies page → BINARY or
+    // FOREX) is read straight from the database on every scan and injected into
+    // the model's system instruction. A new or edited strategy therefore applies
+    // to the very next scan without an app update or a restart.
+    const knowledgeEntries = await getActiveKnowledge(mode);
+    const knowledgePrompt = buildKnowledgePrompt(knowledgeEntries);
+
     const {
       analysis: freshAnalysis,
       strategySource,
@@ -247,6 +255,8 @@ router.post('/analyze-chart', analyzeLimiter, requireUser, upload.single('image'
       timezone: optionalString(body.timezone, 64),
       mode,
       userCustomStrategy,
+      knowledgePrompt,
+      knowledgeCount: knowledgeEntries.length,
       minConfidence,
       preferredDuration,
       preferredForexExpiry,
@@ -326,6 +336,7 @@ router.post('/analyze-chart', analyzeLimiter, requireUser, upload.single('image'
         model,
         models_attempted: modelsAttempted,
         strategy_source: strategySource,
+        knowledge_entries: knowledgeEntries.length,
       },
     });
 

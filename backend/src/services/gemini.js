@@ -509,9 +509,10 @@ export function resolveDirection(raw) {
   if (trend === 'UP' || trend === 'BULLISH') return 'BUY';
   if (trend === 'DOWN' || trend === 'BEARISH') return 'SELL';
 
-  // Nothing usable came back (a forbidden word with no evidence). The contract
-  // is still a directional answer, so fall back to the continuation side.
-  return 'BUY';
+  // Nothing usable came back: no direction word, no scores, no candle and no
+  // trend. There is no analysis to stand on, so no signal is invented here.
+  // The caller turns this into an explicit "scan again" error.
+  return null;
 }
 
 /**
@@ -520,11 +521,20 @@ export function resolveDirection(raw) {
  */
 export function finalizeDirectional(analysis) {
   const source = analysis && typeof analysis === 'object' ? analysis : {};
+  const signal = resolveDirection(source);
+  if (!signal) {
+    throw analysisError(
+      'The analysis found no chart evidence to name a direction, so no signal was produced. Keep the chart on screen and scan again.',
+      422,
+      'ANALYSIS_INCONCLUSIVE',
+    );
+  }
+  const confidence = Number(source.confidence);
   return {
     ...source,
-    signal: resolveDirection(source),
-    confidence: Math.max(0, Math.min(100, Math.round(Number(source.confidence) || 50))),
-    reason: compact(source.reason, 200) || 'Signal from the dominant candle momentum.',
+    signal,
+    confidence: Math.max(0, Math.min(100, Math.round(Number.isFinite(confidence) ? confidence : 0))),
+    reason: compact(source.reason, 200) || 'Signal from the analysed chart.',
   };
 }
 
@@ -806,7 +816,20 @@ export function validateAnalysis(raw, {
   // non-directional word is resolved here from the scores, the last closed
   // candle or the trend, so no client can receive a "wait" card.
   const signal = resolveDirection(raw);
-  const modelConfidence = Math.max(0, Math.min(100, Math.round(Number(raw.confidence) || 50)));
+  if (!signal) {
+    // A model answer with no direction word, scores, candle or trend is not a
+    // trade. It becomes an explicit error instead of a default BUY.
+    throw analysisError(
+      'The analysis found no chart evidence to name a direction, so no signal was produced. Keep the chart on screen and scan again.',
+      422,
+      'ANALYSIS_INCONCLUSIVE',
+    );
+  }
+  const rawConfidence = Number(raw.confidence);
+  const modelConfidence = Math.max(
+    0,
+    Math.min(100, Math.round(Number.isFinite(rawConfidence) ? rawConfidence : 0)),
+  );
 
   const candleEntry =
     normalizeCandleEntry(raw.candle_entry ?? raw.candle_target ?? raw.entry_candle) || 'NEXT_CANDLE';
@@ -1180,11 +1203,11 @@ function describeGeminiError(error) {
  * the widget ask for a fresh frame instead of trading a blind guess.
  */
 const BLIND_CAPTURE_PATTERN =
-  /(screenshot|image|frame|picture|chart)[^.\n]{0,70}(black|blank|empty|unreadable|unclear|not visible|cannot be (seen|read)|can't be (seen|read)|not readable|too dark)/i;
+  /(screenshot|image|frame|picture|chart)[^.\n]{0,90}(black|blank|empty|unreadable|unclear|not visible|cannot be (seen|read)|can't be (seen|read)|not readable|too dark|missing|corrupt|cropped|cut off|partially)/i;
 
 export function isBlindCapture(analysis) {
   if (!analysis) return false;
-  if (Number(analysis.confidence) > 20) return false;
+  if (Number(analysis.confidence) > 30) return false;
   const reason = `${analysis.reason || ''} ${analysis.voice_summary || ''}`;
   return BLIND_CAPTURE_PATTERN.test(reason);
 }
@@ -1214,6 +1237,8 @@ export async function analyzeChart({
   timezone,
   mode,
   userCustomStrategy,
+  knowledgePrompt = '',
+  knowledgeCount = 0,
   minConfidence,
   preferredDuration,
   preferredForexExpiry,
@@ -1237,6 +1262,9 @@ export async function analyzeChart({
     DIRECTIONAL_MANDATE,
     modeInstruction,
     resolvedMode === 'BINARY' ? BINARY_PLAYBOOKS : '',
+    knowledgeCount > 0
+      ? `TRADER'S SAVED STRATEGY LIBRARY — ${resolvedMode} (loaded directly from the backend knowledge base on every scan; authoritative for this mode, apply its entry, confirmation, invalidation and expiry rules literally, never invent a rule outside it, and never blend BINARY rules into FOREX or the reverse):\n\n${knowledgePrompt}`
+      : 'TRADER\'S SAVED STRATEGY LIBRARY: no active entries for this mode. Use the built-in price-action, candlestick and smart-money rules.',
     CHART_READING_RULES,
     SIGNAL_QUALITY_GATE,
     OUTPUT_RULES,
@@ -1337,7 +1365,13 @@ export async function analyzeChart({
         modelCooldown.delete(modelName);
         return {
           analysis,
-          strategySource: custom ? 'request' : 'builtin',
+          strategySource: knowledgeCount > 0
+            ? custom
+              ? 'library+request'
+              : 'library'
+            : custom
+              ? 'request'
+              : 'builtin',
           model: modelName,
           modelsAttempted: attempted,
           // Split out, so the app can show whether the wait was the model, the
